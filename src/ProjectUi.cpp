@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+#include "MainFrame.h"
+
+#include "BackgroundTask.h"
+
+#include <algorithm>
+#include <utility>
+#include <wx/aui/auibook.h>
+#include <wx/dialog.h>
+#include <wx/dir.h>
+#include <wx/dirdlg.h>
+#include <wx/filefn.h>
+#include <wx/filename.h>
+#include <wx/listbox.h>
+#include <wx/menu.h>
+#include <wx/msgdlg.h>
+#include <wx/sizer.h>
+#include <wx/splitter.h>
+#include <wx/textctrl.h>
+#include <wx/textdlg.h>
+#include <wx/treectrl.h>
+#include <wx/wupdlock.h>
+
+namespace edlite {
+
+namespace {
+
+class TreePath : public wxTreeItemData {
+public:
+    TreePath(const wxString& filename, bool directory) : path(filename), isDirectory(directory) {}
+    wxString path;
+    bool isDirectory;
+};
+
+}  // namespace
+
+void MainFrame::ConnectFolderExplorer()
+{
+    tree_->Bind(wxEVT_TREE_ITEM_EXPANDING, [this](wxTreeEvent& event) {
+        ExpandTreeItem(event.GetItem());
+        event.Skip();
+    });
+    tree_->Bind(wxEVT_TREE_ITEM_ACTIVATED, [this](wxTreeEvent& event) {
+        const auto* data = static_cast<TreePath*>(tree_->GetItemData(event.GetItem()));
+        if (data && !data->isDirectory)
+            OpenFile(data->path);
+        else if (data)
+            tree_->Toggle(event.GetItem());
+    });
+    tree_->Bind(wxEVT_TREE_ITEM_MENU, [this](wxTreeEvent& event) {
+        if (!closing_) {
+            tree_->SelectItem(event.GetItem());
+            wxMenu menu;
+            menu.Append(treeNewFileId, "New File...");
+            menu.Append(treeNewFolderId, "New Folder...");
+            menu.Append(treeRenameId, "Rename...");
+            menu.Append(treeDeleteId, "Delete...");
+            menu.AppendSeparator();
+            menu.Append(refreshExplorerId, "Refresh Folder Explorer");
+            menu.Append(gitStatusId, "Refresh Git Indicators");
+            PopupMenu(&menu);
+        }
+    });
+}
+
+void MainFrame::OpenFolderDialog()
+{
+    wxDirDialog dialog(this, "Open Folder", folder_, wxDD_DIR_MUST_EXIST);
+    if (dialog.ShowModal() == wxID_OK)
+        OpenFolder(dialog.GetPath());
+}
+
+void MainFrame::OpenRecentPath(std::size_t index, bool isFolder)
+{
+    auto& history = isFolder ? recentFolders_ : recentFiles_;
+    const wxString path = history.Get(index);
+    if (path.empty())
+        return;
+
+    if (!(isFolder ? wxDirExists(path) : wxFileExists(path))) {
+        history.Remove(index);
+        wxMessageBox("This location is no longer available.\n\n" + path,
+                     isFolder ? "Recent Folders" : "Recent Files", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+
+    if (isFolder)
+        OpenFolder(path);
+    else
+        OpenFile(path);
+}
+
+void MainFrame::OpenPaths(const wxArrayString& paths)
+{
+    if (closing_)
+        return;
+    for (const auto& path : paths) {
+        if (wxDirExists(path))
+            OpenFolder(path);
+    }
+    for (const auto& path : paths) {
+        if (!wxDirExists(path))
+            OpenFile(path);
+    }
+}
+
+void MainFrame::OpenFolder(const wxString& path)
+{
+    const wxString absolutePath = CanonicalFolder(path);
+    if (absolutePath.empty())
+        return;
+    if (SamePath(absolutePath, folder_)) {
+        recentFolders_.Add(absolutePath);
+        return;
+    }
+    folder_ = absolutePath;
+    gitStatus_ = {};
+    completion_.SetWorkspaceTrusted(false);
+    if (!splitter_->IsSplit())
+        splitter_->SplitVertically(tree_, editorPane_, FromDIP(220));
+    UpdateFolderExplorer();
+    completion_.SetProject(folder_);
+    UpdateTrust();
+    UpdateGitGutter();
+    completion_.RetryUnavailableServers();
+    recentFolders_.Add(folder_);
+    sessionDirty_ = true;
+    UpdateStatus();
+}
+
+void MainFrame::CloseFolder()
+{
+    folder_.clear();
+    gitStatus_ = {};
+    completion_.SetWorkspaceTrusted(false);
+    if (splitter_->IsSplit())
+        splitter_->Unsplit(tree_);
+    tree_->DeleteAllItems();
+    completion_.SetProject({});
+    UpdateTrust();
+    UpdateGitGutter();
+    completion_.RetryUnavailableServers();
+    sessionDirty_ = true;
+    UpdateStatus();
+}
+
+void MainFrame::UpdateFolderExplorer()
+{
+    const wxWindowUpdateLocker update(tree_);
+    std::vector<wxString> expanded;
+    wxString selected;
+    if (tree_->GetSelection().IsOk()) {
+        if (const auto* data = static_cast<TreePath*>(tree_->GetItemData(tree_->GetSelection())))
+            selected = data->path;
+    }
+    const auto remember = [&](const auto& self, const wxTreeItemId& item) -> void {
+        if (!item.IsOk() || !tree_->IsExpanded(item))
+            return;
+        if (const auto* data = static_cast<TreePath*>(tree_->GetItemData(item)))
+            expanded.push_back(data->path);
+        wxTreeItemIdValue cookie;
+        for (auto child = tree_->GetFirstChild(item, cookie); child.IsOk();
+             child = tree_->GetNextChild(item, cookie))
+            self(self, child);
+    };
+    remember(remember, tree_->GetRootItem());
+    tree_->DeleteAllItems();
+    if (folder_.empty())
+        return;
+    const auto root = tree_->AddRoot(folder_, 0, -1, new TreePath(folder_, true));
+    tree_->SetItemHasChildren(root);
+    tree_->Expand(root);
+    const auto restore = [&](const auto& self, const wxTreeItemId& item) -> void {
+        const auto* data = static_cast<TreePath*>(tree_->GetItemData(item));
+        if (data && SamePath(data->path, selected))
+            tree_->SelectItem(item);
+        if (item != root && (!data || std::find(expanded.begin(), expanded.end(), data->path) == expanded.end()))
+            return;
+        tree_->Expand(item);
+        wxTreeItemIdValue cookie;
+        for (auto child = tree_->GetFirstChild(item, cookie); child.IsOk();
+             child = tree_->GetNextChild(item, cookie))
+            self(self, child);
+    };
+    restore(restore, root);
+}
+
+void MainFrame::ExpandTreeItem(const wxTreeItemId& item)
+{
+    if (tree_->GetChildrenCount(item, false) != 0)
+        return;
+    const auto* data = static_cast<TreePath*>(tree_->GetItemData(item));
+    if (!data || !data->isDirectory)
+        return;
+
+    wxDir directory(data->path);
+    if (!directory.IsOpened()) {
+        tree_->SetItemHasChildren(item, false);
+        return;
+    }
+    const wxWindowUpdateLocker update(tree_);
+    for (const int kind : {wxDIR_DIRS, wxDIR_FILES}) {
+        wxArrayString entries;
+        wxString name;
+        for (bool found = directory.GetFirst(&name, {}, kind | wxDIR_HIDDEN); found; found = directory.GetNext(&name))
+            entries.Add(name);
+        entries.Sort();
+        const bool isDirectory = kind == wxDIR_DIRS;
+        for (const auto& entry : entries) {
+            const wxString path = wxFileName(data->path, entry).GetFullPath();
+            const auto status = gitStatus_.labels.find(path);
+            const auto label = status == gitStatus_.labels.end() ? entry : entry + "  [" + status->second + "]";
+            const auto child = tree_->AppendItem(item, label, isDirectory ? 0 : 1, -1,
+                                                new TreePath(path, isDirectory));
+            if (isDirectory)
+                tree_->SetItemHasChildren(child);
+        }
+    }
+    if (tree_->GetChildrenCount(item, false) == 0)
+        tree_->SetItemHasChildren(item, false);
+}
+
+wxString MainFrame::TrustScope() const
+{
+    const auto* editor = ActiveEditor();
+    if (!editor || editor->path.empty())
+        return folder_;
+    const wxString& target = editor->diskRevision.targetPath;
+    const wxString directory = wxFileName(editor->path).GetPath();
+    const wxString resolved = wxFileName(target).GetPath();
+    if (InsideFolder(editor->path, folder_) && InsideFolder(target, folder_))
+        return folder_;
+    // An alternate path can make a server resolve a different configuration.
+    return !target.empty() && SamePath(directory, resolved) ? directory : wxString();
+}
+
+bool MainFrame::IsTrustedScope(const wxString& scope) const
+{
+    return TrustedFolderIndex(settings_.trustedFolders, scope) != wxNOT_FOUND;
+}
+
+void MainFrame::UpdateTrust()
+{
+    const wxString scope = TrustScope();
+    bool trusted = IsTrustedScope(scope) && SamePath(scope, CanonicalTrustDirectory(scope));
+    if (const auto* editor = ActiveEditor(); trusted && editor && !editor->path.empty()) {
+        FileRevision current;
+        wxString error;
+        trusted = InspectFile(editor->path, current, error) && current.exists
+            && SamePath(current.targetPath, editor->diskRevision.targetPath);
+        if (!trusted)
+            applicationStatus_ = "File location changed on disk. Reload it to re-enable code intelligence.";
+    }
+    completion_.SetWorkspaceTrusted(trusted);
+}
+
+void MainFrame::ToggleTrust()
+{
+    const wxString scope = TrustScope();
+    if (scope.empty())
+        return;
+
+    const int existing = TrustedFolderIndex(settings_.trustedFolders, scope);
+    if (existing != wxNOT_FOUND) {
+        Settings updated = settings_;
+        updated.trustedFolders.RemoveAt(static_cast<std::size_t>(existing));
+        SaveAndApplySettings(updated);
+        return;
+    }
+
+    if (!SamePath(scope, CanonicalTrustDirectory(scope))) {
+        ShowApplicationStatus("Open the folder's current location to approve it for code intelligence.");
+        return;
+    }
+    const wxString message = "Save trust for this folder, including future launches?\n\n"
+        + scope + "\n\nLanguage servers can read project configuration and dependencies and run tools "
+                  "with your account's permissions. Manage approvals in Settings > Trusted Folders.";
+    if (wxMessageBox(message, "Trust Folder", wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION, this) != wxYES
+        || closing_ || !SamePath(scope, TrustScope()) || !SamePath(scope, CanonicalTrustDirectory(scope))
+        || IsTrustedScope(scope))
+        return;
+    if (settings_.trustedFolders.size() >= Settings::maxTrustedFolders) {
+        ShowApplicationStatus("Remove an entry in Settings > Trusted Folders before adding another.");
+        return;
+    }
+    Settings updated = settings_;
+    updated.trustedFolders.Add(scope);
+    SaveAndApplySettings(updated);
+}
+
+void MainFrame::QuickOpen()
+{
+    if (folder_.empty()) {
+        wxMessageBox("Open a folder first.", "Quick Open", wxOK | wxICON_INFORMATION, this);
+        return;
+    }
+    const auto root = folder_;
+    const auto data = RunBackgroundTask(this, "Quick Open", "Reading the project folder…", [&](const auto& cancel) {
+        return ListProjectFiles(root, cancel);
+    });
+    if (!data || closing_ || !SamePath(root, folder_))
+        return;
+    if (!data->error.empty()) {
+        ShowApplicationStatus(data->error);
+        return;
+    }
+    const auto& files = data->matches;
+    std::vector<wxString> foldedNames;
+    foldedNames.reserve(files.size());
+    for (const auto& file : files)
+        foldedNames.push_back(file.label.Lower());
+
+    wxDialog dialog(this, wxID_ANY, "Quick Open", wxDefaultPosition, FromDIP(wxSize(620, 440)),
+                    wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+    auto* layout = new wxBoxSizer(wxVERTICAL);
+    dialog.SetSizer(layout);
+    auto* field = new wxTextCtrl(&dialog, wxID_ANY, {}, wxDefaultPosition, wxDefaultSize, wxTE_PROCESS_ENTER);
+    field->SetHint("Filter relative paths");
+    auto* list = new wxListBox(&dialog, wxID_ANY);
+    layout->Add(field, 0, wxEXPAND | wxALL, 8);
+    layout->Add(list, 1, wxEXPAND | wxLEFT | wxRIGHT, 8);
+    layout->Add(dialog.CreateStdDialogButtonSizer(wxOK | wxCANCEL), 0, wxEXPAND | wxALL, 8);
+    std::vector<std::size_t> indexes;
+    const auto filter = [&] {
+        const auto query = field->GetValue().Lower();
+        wxArrayString visible;
+        indexes.clear();
+        for (std::size_t i = 0; i < files.size(); ++i) {
+            if (foldedNames[i].find(query) == wxString::npos)
+                continue;
+            indexes.push_back(i);
+            visible.Add(files[i].label);
+            if (indexes.size() == 600)
+                break;
+        }
+        list->Set(visible);
+        if (!indexes.empty())
+            list->SetSelection(0);
+    };
+    filter();
+    field->Bind(wxEVT_TEXT, [&](wxCommandEvent&) { filter(); });
+    field->Bind(wxEVT_TEXT_ENTER, [&](wxCommandEvent&) {
+        if (list->GetSelection() != wxNOT_FOUND)
+            dialog.EndModal(wxID_OK);
+    });
+    list->Bind(wxEVT_LISTBOX_DCLICK, [&](wxCommandEvent&) { dialog.EndModal(wxID_OK); });
+    dialog.CentreOnParent();
+    field->SetFocus();
+    if (dialog.ShowModal() == wxID_OK && list->GetSelection() != wxNOT_FOUND
+        && !closing_ && SamePath(root, folder_))
+        OpenFile(files[indexes[list->GetSelection()]].path);
+}
+
+void MainFrame::RefreshGitStatus()
+{
+    gitGutter_.Refresh();
+    if (folder_.empty())
+        return;
+    const auto root = folder_;
+    auto status = RunBackgroundTask(this, "Git Indicators", "Reading the project folder…", [&](const auto& cancel) {
+        return ReadProjectGitStatus(root, cancel);
+    });
+    if (!status)
+        return;
+    gitStatus_ = std::move(*status);
+    UpdateFolderExplorer();
+    if (!gitStatus_.error.empty())
+        applicationStatus_ = gitStatus_.error;
+    else if (gitStatus_.limited)
+        applicationStatus_ = "Git indicators reached the scan limit.";
+    else if (!gitStatus_.available)
+        applicationStatus_ = "No supported local Git index in this folder.";
+    else
+        applicationStatus_ = "Git indicators refreshed.";
+}
+
+void MainFrame::UpdateGitGutter()
+{
+    auto* editor = ActiveEditor();
+    if (!gitGutterVisible_ || !editor || editor->path.empty()) {
+        gitGutter_.Show(nullptr, {});
+        return;
+    }
+    gitGutter_.Show(editor, GitProjectFor(editor->path));
+}
+
+wxString MainFrame::GitProjectFor(const wxString& path) const
+{
+    return InsideFolder(path, folder_) ? folder_ : wxFileName(path).GetPath();
+}
+
+void MainFrame::TreeOperation(int operation)
+{
+    const auto selection = tree_->GetSelection();
+    if (folder_.empty() || !selection.IsOk())
+        return;
+    const auto* item = static_cast<TreePath*>(tree_->GetItemData(selection));
+    if (!item)
+        return;
+    const wxString path = item->path;
+    const bool isDirectory = item->isDirectory;
+    const bool creating = operation == treeNewFileId || operation == treeNewFolderId;
+    const wxString parent = isDirectory && creating ? path : wxFileName(path).GetPath();
+    const auto canonical = CanonicalFolder(parent);
+    if (canonical.empty() || (!SamePath(canonical, folder_)
+        && !InsideFolder(wxFileName(canonical, "entry").GetFullPath(), folder_)))
+        return;
+    if (!creating && (SamePath(path, folder_) || !InsideFolder(path, folder_)
+        || (isDirectory && !SamePath(CanonicalFolder(path), path))))
+        return;
+    if (!creating) {
+        for (std::size_t i = 0; i < tabs_->GetPageCount(); ++i) {
+            const auto* editor = static_cast<FileEditor*>(tabs_->GetPage(i));
+            if (SamePath(editor->path, path) || (isDirectory && InsideFolder(editor->path, path))
+                || (isDirectory && InsideFolder(editor->diskRevision.targetPath, path))) {
+                wxMessageBox("Close the affected tabs before changing this path.", "Folder Explorer",
+                             wxOK | wxICON_INFORMATION, this);
+                return;
+            }
+        }
+        if (!isDirectory && FindOpenFile(path) != wxNOT_FOUND) {
+            wxMessageBox("Close the file tab before changing this path.", "Folder Explorer",
+                         wxOK | wxICON_INFORMATION, this);
+            return;
+        }
+    }
+    if (operation == treeDeleteId) {
+        if (wxMessageBox("Permanently delete this file or empty folder?\n\n" + path, "Confirm Delete",
+                         wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+            return;
+        if (!(isDirectory ? wxFileName::Rmdir(path) : wxRemoveFile(path)))
+            wxMessageBox("Delete failed. Folders must be empty.", "Folder Explorer", wxOK | wxICON_ERROR, this);
+        UpdateFolderExplorer();
+        return;
+    }
+    const wxString title = operation == treeRenameId ? "Rename Project Entry"
+        : operation == treeNewFolderId ? "New Folder" : "New File";
+    wxTextEntryDialog dialog(this, "Name in " + canonical, title,
+                             operation == treeRenameId ? wxFileName(path).GetFullName() : wxString());
+    if (dialog.ShowModal() != wxID_OK)
+        return;
+    auto name = dialog.GetValue();
+    name.Trim().Trim(false);
+    if (name.empty() || name == "." || name == ".." || name.find_first_of("/\\:") != wxString::npos) {
+        wxMessageBox("Enter a single file or folder name.", title, wxOK | wxICON_WARNING, this);
+        return;
+    }
+    const auto destination = wxFileName(canonical, name).GetFullPath();
+    if (SamePath(destination, path))
+        return;
+    bool done = false;
+    wxString error;
+    if (operation == treeRenameId) {
+        done = wxRenameFile(path, destination, false);
+    } else if (operation == treeNewFolderId) {
+        done = wxFileName::Mkdir(destination);
+    } else {
+        FileRevision revision, saved;
+        done = InspectFile(destination, revision, error) && !revision.exists
+            && SaveTextFile(destination, "", TextEncoding::Utf8, revision, saved, error);
+        if (done)
+            OpenFile(destination);
+    }
+    if (!done)
+        wxMessageBox(error.empty() ? wxString("The project entry could not be changed.") : error,
+                     title, wxOK | wxICON_ERROR, this);
+    UpdateFolderExplorer();
+}
+
+}  // namespace edlite

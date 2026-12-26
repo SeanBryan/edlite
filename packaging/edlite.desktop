@@ -1,0 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-only
+[Desktop Entry]
+Type=Application
+Name=edlite
+Comment=Edit text and source code
+Exec=edlite %F
+Icon=edlite
+Terminal=false
+Categories=Utility;TextEditor;

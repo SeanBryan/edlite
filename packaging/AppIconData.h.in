@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The embedded icon retains the terms in packaging/icons/ICON-LICENSE.md.
+
+#pragma once
+
+namespace edlite::detail {
+
+inline constexpr unsigned char appIconPng[] = {
+@edlite_icon_bytes@};
+
+}  // namespace edlite::detail

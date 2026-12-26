@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The embedded icon retains the terms in packaging/icons/ICON-LICENSE.md.
+
+1 ICON "@edlite_icon_dir@/edlite.ico"
