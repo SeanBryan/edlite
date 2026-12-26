@@ -4,7 +4,9 @@
 
 ![edlite app icon](packaging/icons/edlite-48.png)
 
-edlite is a small C++17 editor built with wxWidgets 3.2. The menu bar, toolbar, project tree, tabs, dialogs, and status bar use stock wxWidgets controls. Scintilla supplies text editing and syntax lexers through `wxStyledTextCtrl`. The editor works offline. Python and Octave are optional language tools. Language servers start for supported files in folders you explicitly trust.
+edlite is a small C++17 editor built with wxWidgets 3.2. VSCode has fast syntax autocomplete but has a large memory footprint, can become unresponsive, and has ever changing AI integrations that can be undesireable. Notepad++ is classic but does not have syntax autocomplete out of the box. This (ironically fully vibe-coded) new editor aims to be extremely lightweight with rapid syntax autocomplete and no AI integrations.
+
+The menu bar, toolbar, project tree, tabs, dialogs, and status bar use stock wxWidgets controls. Scintilla supplies text editing and syntax lexers through `wxStyledTextCtrl`. The editor works offline. Python and Octave are optional language tools. Language servers start for supported files in folders you explicitly trust.
 
 Vertical dividers group the toolbar's file commands, Undo and Redo, Cut, Copy and Paste, Indent and Unindent, and Find and Replace. The buttons use the same commands and shortcuts as the menu bar. **Help → About edlite** shows the project license, credits, and the edlite, wxWidgets, Scintilla, nlohmann/json, PCRE2, and zlib versions. On macOS, look in the application menu for **About edlite**.
 
