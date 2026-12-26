@@ -88,7 +88,7 @@ for ((index = 0; index < ${#queue[@]}; ++index)); do
     while IFS= read -r dll; do
         [[ -n $dll ]] || continue
         key=${dll,,}
-        [[ $key =~ ^[a-z0-9_.+-]+\.dll$ ]] || fail "Unexpected DLL name $dll in $binary."
+        [[ $key =~ ^[a-z0-9_.+-]+\.(dll|drv)$ ]] || fail "Unexpected import name $dll in $binary."
         [[ ! ${seen[$key]+visited} ]] || continue
         seen[$key]=1
 
@@ -96,6 +96,11 @@ for ((index = 0; index < ${#queue[@]}; ++index)); do
         case $key in
             api-ms-win-*.dll|ext-ms-win-*.dll) continue ;;
             msys-2.0.dll|cygwin1.dll) fail "Unexpected POSIX runtime dependency $dll." ;;
+            # Windows provides .drv imports such as WINSPOOL.DRV.
+            *.drv)
+                [[ -f $system32/$dll ]] || fail "Missing Windows system module $dll imported by ${binary##*/}"
+                continue
+                ;;
         esac
 
         library=$toolchain_bin/$dll
