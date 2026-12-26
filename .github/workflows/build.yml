@@ -1,0 +1,157 @@
+# SPDX-License-Identifier: GPL-3.0-only
+name: Build edlite
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux .deb (Ubuntu 24.04 x64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install build and package tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build pkg-config dpkg-dev \
+            libwxgtk3.2-dev libgtk-3-dev nlohmann-json3-dev libpcre2-dev zlib1g-dev xvfb xauth
+      - name: Build and package
+        run: |
+          git archive --format=zip --prefix=edlite/ --output="$RUNNER_TEMP/edlite-source.zip" HEAD
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DEDLITE_SOURCE_ARCHIVE="$RUNNER_TEMP/edlite-source.zip"
+          cmake --build build --parallel 2
+          cpack --config build/CPackConfig.cmake -G DEB -B dist
+      - name: Install and check startup
+        run: |
+          packages=(dist/*.deb)
+          test "${#packages[@]}" -eq 1
+          test -f "${packages[0]}"
+          dpkg-deb --info "${packages[0]}"
+          sudo apt-get install -y "$PWD/${packages[0]}"
+          test -r /usr/share/doc/edlite/LICENSE
+          test -r /usr/share/doc/edlite/edlite-source.zip
+          test -r /usr/share/icons/hicolor/48x48/apps/edlite.png
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/edlite-config"
+          mkdir -p "$XDG_CONFIG_HOME"
+          status=0
+          xvfb-run -a timeout --kill-after=2s 5s /usr/bin/edlite || status=$?
+          if [[ $status != 124 ]]; then
+            echo "edlite exited before the startup check finished (status $status)." >&2
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edlite-linux-ubuntu24.04-x64
+          path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows portable (x64)
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-wxwidgets3.2-msw
+            mingw-w64-ucrt-x86_64-nlohmann-json
+            mingw-w64-ucrt-x86_64-pcre2
+            mingw-w64-ucrt-x86_64-zlib
+      - name: Archive the matching source
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          git archive --format=zip --prefix=edlite/ --output=dist/edlite-source.zip HEAD
+      - name: Build and collect the portable files
+        run: |
+          set -euo pipefail
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel 2
+          bash ci/package-windows.sh build/edlite.exe dist/edlite dist/edlite-source.zip
+      - name: Check startup with only system paths
+        shell: pwsh
+        run: |
+          $originalPath = $env:Path
+          $folder = (Resolve-Path dist/edlite).Path
+          $exe = Join-Path $folder edlite.exe
+          foreach ($file in @('LICENSE', 'edlite-source.zip')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $folder $file) -PathType Leaf)) {
+              throw "The portable folder is missing $file."
+            }
+          }
+          $process = $null
+          try {
+            $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
+            $process = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+            if ($process.WaitForExit(5000)) {
+              throw "edlite exited before the startup check finished (status $($process.ExitCode))."
+            }
+          } finally {
+            if ($null -ne $process -and -not $process.HasExited) {
+              $process.Kill()
+              $process.WaitForExit()
+            }
+            $env:Path = $originalPath
+          }
+      - name: Archive the portable folder
+        shell: pwsh
+        run: Compress-Archive -LiteralPath dist/edlite -DestinationPath dist/edlite-windows-x64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edlite-windows-x64
+          path: dist/edlite-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  macos:
+    name: macOS app (Apple Silicon)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install build tools and dependencies
+        run: brew install cmake ninja wxwidgets@3.2 nlohmann-json pcre2
+      - name: Build and package the app bundle
+        run: |
+          git archive --format=zip --prefix=edlite/ --output="$RUNNER_TEMP/edlite-source.zip" HEAD
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DEDLITE_SOURCE_ARCHIVE="$RUNNER_TEMP/edlite-source.zip" \
+            -DwxWidgets_CONFIG_EXECUTABLE="$(brew --prefix wxwidgets@3.2)/bin/wx-config-3.2" \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix pcre2)"
+          cmake --build build --parallel 2
+          cmake --install build --prefix "$PWD/stage"
+          test "$(lipo -archs stage/edlite.app/Contents/MacOS/edlite)" = arm64
+          test -r stage/edlite.app/Contents/Resources/LICENSE
+          test -r stage/edlite.app/Contents/Resources/edlite-source.zip
+          test -r stage/edlite.app/Contents/Resources/edlite.icns
+          bash ci/package-macos.sh stage/edlite.app dist/edlite-macos-arm64.zip
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edlite-macos-arm64
+          path: dist/edlite-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 14
