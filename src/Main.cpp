@@ -485,13 +485,8 @@ void MainFrame::BuildToolbar()
     auto* toolbar = CreateToolBar(wxTB_HORIZONTAL | wxTB_FLAT | wxTB_NODIVIDER);
     const auto add = [toolbar](int id, const wxString& label, const wxArtID& art,
                                const wxString& shortcut) {
-        auto bitmap = wxArtProvider::GetBitmapBundle(art, wxART_TOOLBAR);
-#ifdef __WXMSW__
-        auto icon = bitmap.GetBitmap(toolbar->GetToolBitmapSize());
-        icon.UseAlpha();
-        bitmap = wxBitmapBundle::FromBitmap(icon);
-#endif
-        toolbar->AddTool(id, label, bitmap, label + " (" + shortcut + ")");
+        toolbar->AddTool(id, label, wxArtProvider::GetBitmapBundle(art, wxART_TOOLBAR),
+                         label + " (" + shortcut + ")");
     };
     const auto divide = [toolbar] {
         // Toolbar separators can appear as whitespace on some native themes.
