@@ -76,14 +76,18 @@ wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
         return bitmap;
 
     std::vector<wxPoint> pending;
+    std::vector<bool> visited(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), false);
     pending.reserve(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
     const auto addBackgroundPixel = [&](int x, int y) {
         const auto offset = static_cast<std::size_t>(y) * static_cast<std::size_t>(width)
             + static_cast<std::size_t>(x);
+        if (visited[offset])
+            return;
         auto* pixel = pixels + offset * 3;
         const bool transparent = alpha[offset] == wxIMAGE_ALPHA_TRANSPARENT;
         const bool black = pixel[0] <= 16 && pixel[1] <= 16 && pixel[2] <= 16;
         if (transparent || black) {
+            visited[offset] = true;
             alpha[offset] = wxIMAGE_ALPHA_TRANSPARENT;
             pixel[0] = 255;
             pixel[1] = 0;
