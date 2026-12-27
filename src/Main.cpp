@@ -39,6 +39,19 @@
 
 namespace edlite {
 
+namespace {
+
+wxBitmap WithAlpha(wxBitmap bitmap)
+{
+#ifdef __WXMSW__
+    if (bitmap.IsOk())
+        bitmap.UseAlpha();
+#endif
+    return bitmap;
+}
+
+}  // namespace
+
 wxString AbsolutePath(const wxString& path)
 {
     wxFileName file(path);
@@ -216,8 +229,9 @@ MainFrame::MainFrame(const Settings& settings, bool ownsRecovery)
                          wxTR_HAS_BUTTONS | wxTR_LINES_AT_ROOT | wxTR_SINGLE | wxBORDER_SUNKEN);
     const auto iconSize = FromDIP(wxSize(16, 16));
     auto* images = new wxImageList(iconSize.x, iconSize.y);
-    images->Add(wxArtProvider::GetBitmap(wxART_FOLDER, wxART_OTHER, iconSize));
-    images->Add(wxArtProvider::GetBitmap(wxART_NORMAL_FILE, wxART_OTHER, iconSize));
+    images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_FOLDER, wxART_OTHER, iconSize)));
+    images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_NORMAL_FILE, wxART_OTHER, iconSize)));
+    images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_EXECUTABLE_FILE, wxART_OTHER, iconSize)));
     tree_->AssignImageList(images);
     tree_->Show(false);
     editorPane_ = new wxSplitterWindow(splitter_, wxID_ANY, wxDefaultPosition, wxDefaultSize,
@@ -471,8 +485,13 @@ void MainFrame::BuildToolbar()
     auto* toolbar = CreateToolBar(wxTB_HORIZONTAL | wxTB_FLAT | wxTB_NODIVIDER);
     const auto add = [toolbar](int id, const wxString& label, const wxArtID& art,
                                const wxString& shortcut) {
-        toolbar->AddTool(id, label, wxArtProvider::GetBitmapBundle(art, wxART_TOOLBAR),
-                         label + " (" + shortcut + ")");
+        auto bitmap = wxArtProvider::GetBitmapBundle(art, wxART_TOOLBAR);
+#ifdef __WXMSW__
+        auto icon = bitmap.GetBitmap(toolbar->GetToolBitmapSize());
+        icon.UseAlpha();
+        bitmap = wxBitmapBundle::FromBitmap(icon);
+#endif
+        toolbar->AddTool(id, label, bitmap, label + " (" + shortcut + ")");
     };
     const auto divide = [toolbar] {
         // Toolbar separators can appear as whitespace on some native themes.

@@ -22,9 +22,25 @@
 #include <wx/treectrl.h>
 #include <wx/wupdlock.h>
 
+#include <map>
+
 namespace edlite {
 
 namespace {
+
+int FileImageIndex(const wxString& path)
+{
+    static const wxString sourceExtensions =
+        ";c;cc;cpp;cxx;h;hh;hpp;hxx;m;mm;cs;fs;java;kt;kts;py;pyw;js;jsx;mjs;cjs;ts;tsx;go;rs;rb;php;"
+        "pl;pm;sh;bash;zsh;fish;ps1;bat;cmd;sql;lua;r;swift;v;vhd;vhdl;sv;";
+    static std::map<wxString, int> cache;
+    const wxString extension = wxFileName(path).GetExt().Lower();
+    const auto found = cache.find(extension);
+    if (found != cache.end())
+        return found->second;
+    const int image = sourceExtensions.Find(";" + extension + ";") != wxNOT_FOUND ? 2 : 1;
+    return cache.emplace(extension, image).first->second;
+}
 
 class TreePath : public wxTreeItemData {
 public:
@@ -211,7 +227,7 @@ void MainFrame::ExpandTreeItem(const wxTreeItemId& item)
             const wxString path = wxFileName(data->path, entry).GetFullPath();
             const auto status = gitStatus_.labels.find(path);
             const auto label = status == gitStatus_.labels.end() ? entry : entry + "  [" + status->second + "]";
-            const auto child = tree_->AppendItem(item, label, isDirectory ? 0 : 1, -1,
+            const auto child = tree_->AppendItem(item, label, isDirectory ? 0 : FileImageIndex(path), -1,
                                                 new TreePath(path, isDirectory));
             if (isDirectory)
                 tree_->SetItemHasChildren(child);
