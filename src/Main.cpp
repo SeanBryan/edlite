@@ -484,7 +484,8 @@ void MainFrame::BuildMenus()
 void MainFrame::BuildToolbar()
 {
 #ifdef __WXMSW__
-    wxSystemOptions::SetOption("msw.remap", 2);
+    // Keep blank toolbar-bitmap pixels mapped to the native toolbar background.
+    wxSystemOptions::SetOption("msw.remap", 0);
 #endif
     auto* toolbar = CreateToolBar(wxTB_HORIZONTAL | wxTB_FLAT | wxTB_NODIVIDER);
     const auto add = [toolbar](int id, const wxString& label, const wxArtID& art,
