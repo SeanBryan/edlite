@@ -84,6 +84,9 @@ wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
         if (alpha[offset] != wxIMAGE_ALPHA_TRANSPARENT
             && pixel[0] <= 16 && pixel[1] <= 16 && pixel[2] <= 16) {
             alpha[offset] = wxIMAGE_ALPHA_TRANSPARENT;
+            pixel[0] = 255;
+            pixel[1] = 0;
+            pixel[2] = 255;
             pending.emplace_back(x, y);
         }
     };
@@ -114,6 +117,7 @@ wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
         if (point.y + 1 < height)
             addBackgroundPixel(point.x, point.y + 1);
     }
+    image.SetMaskColour(255, 0, 255);
     return wxBitmap(image);
 }
 
