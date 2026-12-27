@@ -107,6 +107,35 @@ jobs:
             if ($process.WaitForExit(5000)) {
               throw "edlite exited before the startup check finished (status $($process.ExitCode))."
             }
+            Start-Sleep -Seconds 2
+            Add-Type -AssemblyName System.Drawing
+            Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class EdliteWindowCapture {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct RECT { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")]
+              public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+          }
+          '@
+            $process.Refresh()
+            $rect = New-Object EdliteWindowCapture+RECT
+            if ($process.MainWindowHandle -eq [IntPtr]::Zero -or
+                -not [EdliteWindowCapture]::GetWindowRect($process.MainWindowHandle, [ref]$rect)) {
+              throw "Could not capture the edlite window."
+            }
+            $width = $rect.Right - $rect.Left
+            $height = $rect.Bottom - $rect.Top
+            $image = [System.Drawing.Bitmap]::new($width, $height)
+            $graphics = [System.Drawing.Graphics]::FromImage($image)
+            try {
+              $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $image.Size)
+              $image.Save((Join-Path $PWD 'dist/edlite-window.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+              $graphics.Dispose()
+              $image.Dispose()
+            }
           } finally {
             if ($null -ne $process -and -not $process.HasExited) {
               $process.Kill()
@@ -121,6 +150,12 @@ jobs:
         with:
           name: edlite-windows-x64
           path: dist/edlite-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edlite-windows-visual-check
+          path: dist/edlite-window.png
           if-no-files-found: error
           retention-days: 14
 
