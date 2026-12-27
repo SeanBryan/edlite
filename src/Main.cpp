@@ -39,6 +39,7 @@
 #include <vector>
 
 #ifdef __WXMSW__
+#include <wx/bitmap.h>
 #include <wx/image.h>
 #endif
 
@@ -123,7 +124,9 @@ wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
             addBackgroundPixel(point.x, point.y + 1);
     }
     image.SetMaskColour(255, 0, 255);
-    return wxBitmap(image);
+    wxBitmap result(image);
+    result.SetMask(new wxMask(result, wxColour(255, 0, 255)));
+    return result;
 }
 
 class TransparentToolbarBitmapBundle final : public wxBitmapBundleImpl {
