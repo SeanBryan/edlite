@@ -349,6 +349,10 @@ MainFrame::MainFrame(const Settings& settings, bool ownsRecovery)
     images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_NORMAL_FILE, wxART_OTHER, iconSize)));
     images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_EXECUTABLE_FILE, wxART_OTHER, iconSize)));
     tree_->AssignImageList(images);
+#ifdef __WXMSW__
+    // wxMSW scales this logical indentation itself.
+    tree_->SetIndent(8);
+#endif
     tree_->Show(false);
     editorPane_ = new wxSplitterWindow(splitter_, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                        wxSP_LIVE_UPDATE | wxSP_3DSASH);
@@ -742,6 +746,7 @@ void MainFrame::ShowAbout()
                     "https://www.gnu.org/licenses/gpl-3.0.html");
 
     wxString description = "Sean Bryan (project lead)\nGPT-6.2 Sol Ultra (implementer)\n"
+                           "GitHub Copilot (implementer)\n"
                            "Gemini Neon (reviewer)\n\n"
                            "GNU General Public License version 3 (GPL-3.0-only)\n"
                            "Application icon by the Tango Desktop Project\n\n";
