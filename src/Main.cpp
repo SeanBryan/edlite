@@ -150,6 +150,7 @@ wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
         if (point.y + 1 < height)
             addBackgroundPixel(point.x, point.y + 1);
     }
+    image.ClearAlpha();
     image.SetMaskColour(255, 0, 255);
     wxBitmap result(image);
     result.SetMask(new wxMask(result, wxColour(255, 0, 255)));
