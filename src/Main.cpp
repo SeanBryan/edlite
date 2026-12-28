@@ -351,7 +351,7 @@ MainFrame::MainFrame(const Settings& settings, bool ownsRecovery)
     tree_->AssignImageList(images);
 #ifdef __WXMSW__
     // wxMSW scales this logical indentation itself.
-    tree_->SetIndent(12);
+    tree_->SetIndent(8);
 #endif
     tree_->Show(false);
     editorPane_ = new wxSplitterWindow(splitter_, wxID_ANY, wxDefaultPosition, wxDefaultSize,
