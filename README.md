@@ -1,4 +1,4 @@
-# edlite 1.4.2
+# edlite 1.4.3
 
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
@@ -32,7 +32,7 @@ On GitHub, go to Releases on the right panel and download the artifact for your 
 | Platform | Install |
 | --- | --- |
 | Windows x64 | Extract `edlite-windows-x64.zip`, then open `edlite/edlite.exe`. Keep the DLLs next to the executable. The embedded manifest enables Per-Monitor V2 DPI awareness, so Windows compatibility-mode overrides should not be needed. |
-| Ubuntu 24.04 x64, including WSLg | Run `sudo apt install ./edlite_1.4.2_amd64.deb` from the directory containing the package. Start edlite from the desktop launcher or run `/usr/bin/edlite`. |
+| Ubuntu 24.04 x64, including WSLg | Run `sudo apt install ./edlite_1.4.3_amd64.deb` from the directory containing the package. Start edlite from the desktop launcher or run `/usr/bin/edlite`. |
 | Apple Silicon macOS 15 or later | Extract `edlite-macos-arm64.zip`, move `edlite.app` to Applications, and open it. For prompts about opening your own verified, ad-hoc-signed build, see [Apple's instructions](https://support.apple.com/en-us/102445). |
 
 Install optional language servers separately using [the language setup below](#set-up-autocomplete). To create your own GitHub repository and enable the builds entirely in a browser, see [the GitHub setup guide](GITHUB-SETUP.md).
@@ -64,7 +64,7 @@ To build a `.deb` for the Debian or Ubuntu system where you build, install `dpkg
 ```bash
 sudo apt install dpkg-dev
 cpack --config build/CPackConfig.cmake -G DEB -B dist
-sudo apt install "./dist/edlite_1.4.2_$(dpkg --print-architecture).deb"
+sudo apt install "./dist/edlite_1.4.3_$(dpkg --print-architecture).deb"
 ```
 
 ## Build and install on Windows
