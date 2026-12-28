@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 cmake_minimum_required(VERSION 3.16)
-project(edlite VERSION 1.4.1 LANGUAGES CXX)
+project(edlite VERSION 1.4.2 LANGUAGES CXX)
 
 set(EDLITE_SOURCE_ARCHIVE "" CACHE FILEPATH "Matching source ZIP to include in the installed package")
 if(EDLITE_SOURCE_ARCHIVE)
@@ -98,7 +98,7 @@ if(WIN32)
     configure_file(packaging/edlite.rc.in generated/edlite.rc @ONLY)
     set(edlite_windows_resource "${CMAKE_CURRENT_BINARY_DIR}/generated/edlite.rc")
     set_source_files_properties("${edlite_windows_resource}" PROPERTIES
-        OBJECT_DEPENDS "${edlite_icon_dir}/edlite.ico")
+        OBJECT_DEPENDS "${edlite_icon_dir}/edlite.ico;${CMAKE_CURRENT_SOURCE_DIR}/packaging/edlite.manifest")
     target_sources(edlite PRIVATE "${edlite_windows_resource}")
 elseif(APPLE)
     set(edlite_bundle_resources "${edlite_icon_dir}/edlite.icns" ${edlite_license_files})

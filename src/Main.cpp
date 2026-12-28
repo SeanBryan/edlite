@@ -742,6 +742,7 @@ void MainFrame::ShowAbout()
                     "https://www.gnu.org/licenses/gpl-3.0.html");
 
     wxString description = "Sean Bryan (project lead)\nGPT-6.2 Sol Ultra (implementer)\n"
+                           "GitHub Copilot (implementer)\n"
                            "Gemini Neon (reviewer)\n\n"
                            "GNU General Public License version 3 (GPL-3.0-only)\n"
                            "Application icon by the Tango Desktop Project\n\n";
