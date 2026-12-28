@@ -21,8 +21,13 @@ wxIcon LoadAppIcon()
     wxMemoryInputStream input(detail::appIconPng, sizeof(detail::appIconPng));
     wxPNGHandler handler;
     wxImage image;
-    if (handler.LoadFile(&image, input, false) && image.IsOk())
-        icon.CopyFromBitmap(wxBitmap(image));
+    if (handler.LoadFile(&image, input, false) && image.IsOk()) {
+        wxBitmap bitmap(image);
+#ifdef __WXMSW__
+        bitmap.UseAlpha();
+#endif
+        icon.CopyFromBitmap(bitmap);
+    }
 #endif
     return icon;
 }

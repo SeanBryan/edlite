@@ -39,6 +39,19 @@
 
 namespace edlite {
 
+namespace {
+
+wxBitmap WithAlpha(wxBitmap bitmap)
+{
+#ifdef __WXMSW__
+    if (bitmap.IsOk())
+        bitmap.UseAlpha();
+#endif
+    return bitmap;
+}
+
+}  // namespace
+
 wxString AbsolutePath(const wxString& path)
 {
     wxFileName file(path);
@@ -216,8 +229,9 @@ MainFrame::MainFrame(const Settings& settings, bool ownsRecovery)
                          wxTR_HAS_BUTTONS | wxTR_LINES_AT_ROOT | wxTR_SINGLE | wxBORDER_SUNKEN);
     const auto iconSize = FromDIP(wxSize(16, 16));
     auto* images = new wxImageList(iconSize.x, iconSize.y);
-    images->Add(wxArtProvider::GetBitmap(wxART_FOLDER, wxART_OTHER, iconSize));
-    images->Add(wxArtProvider::GetBitmap(wxART_NORMAL_FILE, wxART_OTHER, iconSize));
+    images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_FOLDER, wxART_OTHER, iconSize)));
+    images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_NORMAL_FILE, wxART_OTHER, iconSize)));
+    images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_EXECUTABLE_FILE, wxART_OTHER, iconSize)));
     tree_->AssignImageList(images);
     tree_->Show(false);
     editorPane_ = new wxSplitterWindow(splitter_, wxID_ANY, wxDefaultPosition, wxDefaultSize,
