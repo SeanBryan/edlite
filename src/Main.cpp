@@ -22,6 +22,7 @@
 #include <wx/splitter.h>
 #include <wx/statline.h>
 #include <wx/statusbr.h>
+#include <wx/sysopt.h>
 #include <wx/toolbar.h>
 #include <wx/treectrl.h>
 #include <wx/utils.h>
@@ -482,6 +483,9 @@ void MainFrame::BuildMenus()
 
 void MainFrame::BuildToolbar()
 {
+#ifdef __WXMSW__
+    wxSystemOptions::SetOption("msw.remap", 2);
+#endif
     auto* toolbar = CreateToolBar(wxTB_HORIZONTAL | wxTB_FLAT | wxTB_NODIVIDER);
     const auto add = [toolbar](int id, const wxString& label, const wxArtID& art,
                                const wxString& shortcut) {
