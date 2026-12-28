@@ -712,8 +712,12 @@ void ConfigureHighlighting(wxStyledTextCtrl& editor, Language language,
     editor.StyleSetBackground(wxSTC_STYLE_BRACEBAD, wxColour(253, 153, 158));
 
     for (const auto& group : definition.colors) {
-        for (const int style : group.styles)
+        for (const int style : group.styles) {
             editor.StyleSetForeground(style, Color(palette, group.role));
+            if (group.role == Role::Comment &&
+                !(language == Language::Diff && style == wxSTC_DIFF_ADDED))
+                editor.StyleSetItalic(style, true);
+        }
     }
     for (int list = 0; list < 8; ++list) {
         // Different languages can share a lexer. Clear any old keyword lists.
