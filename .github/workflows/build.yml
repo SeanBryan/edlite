@@ -170,13 +170,6 @@ jobs:
           path: dist/edlite-window.png
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@v7
-        with:
-          name: edlite-windows-toolbar-bitmaps
-          path: dist/edlite/toolbar-*.png
-          if-no-files-found: error
-          retention-days: 14
-
   macos:
     name: macOS app (Apple Silicon)
     runs-on: macos-15
