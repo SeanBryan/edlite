@@ -349,6 +349,10 @@ MainFrame::MainFrame(const Settings& settings, bool ownsRecovery)
     images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_NORMAL_FILE, wxART_OTHER, iconSize)));
     images->Add(WithAlpha(wxArtProvider::GetBitmap(wxART_EXECUTABLE_FILE, wxART_OTHER, iconSize)));
     tree_->AssignImageList(images);
+#ifdef __WXMSW__
+    // wxMSW scales this logical indentation itself.
+    tree_->SetIndent(12);
+#endif
     tree_->Show(false);
     editorPane_ = new wxSplitterWindow(splitter_, wxID_ANY, wxDefaultPosition, wxDefaultSize,
                                        wxSP_LIVE_UPDATE | wxSP_3DSASH);
