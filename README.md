@@ -14,7 +14,7 @@ edlite's code, build files, and documentation are licensed under the [GNU Genera
 
 ## Install a packaged build
 
-On GitHub, open **Actions → Build edlite**, open a successful run, and download the artifact for your platform. Extract GitHub's download ZIP first.
+On GitHub, go to Releases on the right panel and download the artifact for your platform. Extract GitHub's download ZIP first.
 
 | Platform | Install |
 | --- | --- |
