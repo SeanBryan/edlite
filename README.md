@@ -14,10 +14,10 @@ By comparison, VSCode has fast syntax autocomplete but has a large memory footpr
 | --- | ---: | ---: | --- | --- |
 | **edlite** | 28.2 MB | 15.4 MB | 15k | **100%** | 2026 |
 | **Vim** | 43.9 MB | 9.0 MB | 1.4M | ~0% | 1991 |
-| **VS Code** | 986.0 MB | >1,000 MB | ~5–20%+ | 2015 |
-| **Sublime Text** *(proprietary, $99)* | 70.0 MB | 147.6 MB | ~0% | 2007 |
-| **Notepad++** | 26.4 MB | 41.0 MB | ~0% | 2003 |
-| **GNU Emacs** | 126.3 MB | 226.0 MB | ~0% | 1984 |
+| **VS Code** | 986.0 MB | >1,000 MB | 2.9M | ~5–20%+ | 2015 |
+| **Sublime Text** *(proprietary, $99)* | 70.0 MB | N/A | 147.6 MB | ~0% | 2007 |
+| **Notepad++** | 26.4 MB | 41.0 MB | 540k | ~0% | 2003 |
+| **GNU Emacs** | 126.3 MB | 226.0 MB | 2.1M | ~0% | 1984 |
 
 The menu bar, toolbar, project tree, tabs, dialogs, and status bar use stock wxWidgets controls. Scintilla supplies text editing and syntax lexers through `wxStyledTextCtrl`. The editor works offline. Python and Octave are optional language tools. Language servers start for supported files in folders you explicitly trust.
 
