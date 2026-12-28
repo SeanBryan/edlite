@@ -67,6 +67,10 @@ wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
     if (!image.IsOk())
         return bitmap;
 
+    static unsigned int diagnosticImageIndex = 0;
+    const unsigned int diagnosticImageId = diagnosticImageIndex++;
+    image.SaveFile(wxString::Format("toolbar-input-%u.png", diagnosticImageId), wxBITMAP_TYPE_PNG);
+
     const int width = image.GetWidth();
     const int height = image.GetHeight();
     if (!image.HasAlpha())
@@ -123,8 +127,10 @@ wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
             addBackgroundPixel(width - 1, y);
     }
 
-    if (pending.empty())
+    if (pending.empty()) {
+        image.SaveFile(wxString::Format("toolbar-output-%u.png", diagnosticImageId), wxBITMAP_TYPE_PNG);
         return bitmap;
+    }
 
     while (!pending.empty()) {
         const wxPoint point = pending.back();
@@ -141,6 +147,7 @@ wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
     image.SetMaskColour(255, 0, 255);
     wxBitmap result(image);
     result.SetMask(new wxMask(result, wxColour(255, 0, 255)));
+    image.SaveFile(wxString::Format("toolbar-output-%u.png", diagnosticImageId), wxBITMAP_TYPE_PNG);
     return result;
 }
 
