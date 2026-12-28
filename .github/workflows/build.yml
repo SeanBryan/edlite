@@ -22,7 +22,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential cmake ninja-build pkg-config dpkg-dev \
-            libwxgtk3.2-dev libgtk-3-dev nlohmann-json3-dev libpcre2-dev zlib1g-dev xvfb xauth
+            libwxgtk3.2-dev libgtk-3-dev nlohmann-json3-dev libpcre2-dev zlib1g-dev xvfb xauth scrot
       - name: Build and package
         run: |
           git archive --format=zip --prefix=edlite/ --output="$RUNNER_TEMP/edlite-source.zip" HEAD
@@ -43,7 +43,13 @@ jobs:
           export XDG_CONFIG_HOME="$RUNNER_TEMP/edlite-config"
           mkdir -p "$XDG_CONFIG_HOME"
           status=0
-          xvfb-run -a timeout --kill-after=2s 5s /usr/bin/edlite || status=$?
+          xvfb-run -a bash -c '
+            timeout --kill-after=2s 5s /usr/bin/edlite &
+            app=$!
+            sleep 2
+            scrot "$1"
+            wait "$app"
+          ' bash "$RUNNER_TEMP/edlite-linux-window.png" || status=$?
           if [[ $status != 124 ]]; then
             echo "edlite exited before the startup check finished (status $status)." >&2
             exit 1
@@ -52,6 +58,12 @@ jobs:
         with:
           name: edlite-linux-ubuntu24.04-x64
           path: dist/*.deb
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edlite-linux-visual-check
+          path: ${{ runner.temp }}/edlite-linux-window.png
           if-no-files-found: error
           retention-days: 14
 
@@ -107,6 +119,35 @@ jobs:
             if ($process.WaitForExit(5000)) {
               throw "edlite exited before the startup check finished (status $($process.ExitCode))."
             }
+            Start-Sleep -Seconds 2
+            Add-Type -AssemblyName System.Drawing
+            Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class EdliteWindowCapture {
+              [StructLayout(LayoutKind.Sequential)]
+              public struct RECT { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")]
+              public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+          }
+          '@
+            $process.Refresh()
+            $rect = New-Object EdliteWindowCapture+RECT
+            if ($process.MainWindowHandle -eq [IntPtr]::Zero -or
+                -not [EdliteWindowCapture]::GetWindowRect($process.MainWindowHandle, [ref]$rect)) {
+              throw "Could not capture the edlite window."
+            }
+            $width = $rect.Right - $rect.Left
+            $height = $rect.Bottom - $rect.Top
+            $image = [System.Drawing.Bitmap]::new($width, $height)
+            $graphics = [System.Drawing.Graphics]::FromImage($image)
+            try {
+              $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $image.Size)
+              $image.Save((Join-Path $PWD 'dist/edlite-window.png'), [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally {
+              $graphics.Dispose()
+              $image.Dispose()
+            }
           } finally {
             if ($null -ne $process -and -not $process.HasExited) {
               $process.Kill()
@@ -123,7 +164,12 @@ jobs:
           path: dist/edlite-windows-x64.zip
           if-no-files-found: error
           retention-days: 14
-
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edlite-windows-visual-check
+          path: dist/edlite-window.png
+          if-no-files-found: error
+          retention-days: 14
   macos:
     name: macOS app (Apple Silicon)
     runs-on: macos-15
@@ -153,5 +199,20 @@ jobs:
         with:
           name: edlite-macos-arm64
           path: dist/edlite-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Capture macOS visual check
+        run: |
+          stage/edlite.app/Contents/MacOS/edlite &
+          app_pid=$!
+          trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
+          sleep 3
+          kill -0 "$app_pid"
+          screencapture -x "$RUNNER_TEMP/edlite-macos-window.png"
+          test -s "$RUNNER_TEMP/edlite-macos-window.png"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: edlite-macos-visual-check
+          path: ${{ runner.temp }}/edlite-macos-window.png
           if-no-files-found: error
           retention-days: 14

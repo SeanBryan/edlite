@@ -22,7 +22,6 @@
 #include <wx/splitter.h>
 #include <wx/statline.h>
 #include <wx/statusbr.h>
-#include <wx/sysopt.h>
 #include <wx/toolbar.h>
 #include <wx/treectrl.h>
 #include <wx/utils.h>
@@ -37,6 +36,12 @@
 #include <filesystem>
 #include <functional>
 #include <utility>
+#include <vector>
+
+#ifdef __WXMSW__
+#include <wx/bitmap.h>
+#include <wx/image.h>
+#endif
 
 namespace edlite {
 
@@ -52,6 +57,116 @@ wxBitmap WithAlpha(wxBitmap bitmap)
 }
 
 }  // namespace
+
+#ifdef __WXMSW__
+namespace {
+
+wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
+{
+    wxImage image = bitmap.ConvertToImage();
+    if (!image.IsOk())
+        return bitmap;
+
+    const int width = image.GetWidth();
+    const int height = image.GetHeight();
+    if (!image.HasAlpha())
+        image.InitAlpha();
+    unsigned char* pixels = image.GetData();
+    unsigned char* alpha = image.GetAlpha();
+    if (!pixels || !alpha)
+        return bitmap;
+
+    {
+        const auto pixelCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        for (std::size_t offset = 0; offset < pixelCount; ++offset) {
+            const int x = static_cast<int>(offset % static_cast<std::size_t>(width));
+            const int y = static_cast<int>(offset / static_cast<std::size_t>(width));
+            if (!image.IsTransparent(x, y))
+                continue;
+            auto* pixel = pixels + offset * 3;
+            alpha[offset] = wxIMAGE_ALPHA_TRANSPARENT;
+            pixel[0] = 255;
+            pixel[1] = 0;
+            pixel[2] = 255;
+        }
+    }
+
+    std::vector<wxPoint> pending;
+    std::vector<bool> visited(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), false);
+    pending.reserve(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    const auto addBackgroundPixel = [&](int x, int y) {
+        const auto offset = static_cast<std::size_t>(y) * static_cast<std::size_t>(width)
+            + static_cast<std::size_t>(x);
+        if (visited[offset])
+            return;
+        auto* pixel = pixels + offset * 3;
+        const bool transparent = alpha[offset] == wxIMAGE_ALPHA_TRANSPARENT;
+        const bool black = pixel[0] <= 16 && pixel[1] <= 16 && pixel[2] <= 16;
+        if (transparent || black) {
+            visited[offset] = true;
+            alpha[offset] = wxIMAGE_ALPHA_TRANSPARENT;
+            pixel[0] = 255;
+            pixel[1] = 0;
+            pixel[2] = 255;
+            pending.emplace_back(x, y);
+        }
+    };
+
+    for (int x = 0; x < width; ++x) {
+        addBackgroundPixel(x, 0);
+        if (height > 1)
+            addBackgroundPixel(x, height - 1);
+    }
+    for (int y = 1; y + 1 < height; ++y) {
+        addBackgroundPixel(0, y);
+        if (width > 1)
+            addBackgroundPixel(width - 1, y);
+    }
+
+    if (pending.empty())
+        return bitmap;
+
+    while (!pending.empty()) {
+        const wxPoint point = pending.back();
+        pending.pop_back();
+        if (point.x > 0)
+            addBackgroundPixel(point.x - 1, point.y);
+        if (point.x + 1 < width)
+            addBackgroundPixel(point.x + 1, point.y);
+        if (point.y > 0)
+            addBackgroundPixel(point.x, point.y - 1);
+        if (point.y + 1 < height)
+            addBackgroundPixel(point.x, point.y + 1);
+    }
+    image.ClearAlpha();
+    image.SetMaskColour(255, 0, 255);
+    wxBitmap result(image);
+    result.SetMask(new wxMask(result, wxColour(255, 0, 255)));
+    return result;
+}
+
+class TransparentToolbarBitmapBundle final : public wxBitmapBundleImpl {
+public:
+    explicit TransparentToolbarBitmapBundle(wxBitmapBundle source) : source_(std::move(source)) {}
+
+    wxSize GetDefaultSize() const override { return source_.GetDefaultSize(); }
+
+    wxSize GetPreferredBitmapSizeAtScale(double scale) const override
+    {
+        return source_.GetPreferredBitmapSizeAtScale(scale);
+    }
+
+    wxBitmap GetBitmap(const wxSize& size) override
+    {
+        return MakeToolbarBackgroundTransparent(source_.GetBitmap(size));
+    }
+
+private:
+    wxBitmapBundle source_;
+};
+
+}  // namespace
+#endif
 
 wxString AbsolutePath(const wxString& path)
 {
@@ -483,15 +598,14 @@ void MainFrame::BuildMenus()
 
 void MainFrame::BuildToolbar()
 {
-#ifdef __WXMSW__
-    // Keep blank toolbar-bitmap pixels mapped to the native toolbar background.
-    wxSystemOptions::SetOption("msw.remap", 0);
-#endif
     auto* toolbar = CreateToolBar(wxTB_HORIZONTAL | wxTB_FLAT | wxTB_NODIVIDER);
     const auto add = [toolbar](int id, const wxString& label, const wxArtID& art,
                                const wxString& shortcut) {
-        toolbar->AddTool(id, label, wxArtProvider::GetBitmapBundle(art, wxART_TOOLBAR),
-                         label + " (" + shortcut + ")");
+        auto bitmap = wxArtProvider::GetBitmapBundle(art, wxART_TOOLBAR);
+#ifdef __WXMSW__
+        bitmap = wxBitmapBundle::FromImpl(new TransparentToolbarBitmapBundle(std::move(bitmap)));
+#endif
+        toolbar->AddTool(id, label, bitmap, label + " (" + shortcut + ")");
     };
     const auto divide = [toolbar] {
         // Toolbar separators can appear as whitespace on some native themes.
