@@ -44,12 +44,12 @@ jobs:
           mkdir -p "$XDG_CONFIG_HOME"
           status=0
           xvfb-run -a bash -c '
-            timeout --kill-after=2s 5s /usr/bin/edlite &
+            timeout --kill-after=2s 5s /usr/bin/edlite "$2" &
             app=$!
             sleep 2
             scrot "$1"
             wait "$app"
-          ' bash "$RUNNER_TEMP/edlite-linux-window.png" || status=$?
+          ' bash "$RUNNER_TEMP/edlite-linux-window.png" "$PWD" || status=$?
           if [[ $status != 124 ]]; then
             echo "edlite exited before the startup check finished (status $status)." >&2
             exit 1
@@ -115,7 +115,7 @@ jobs:
           $process = $null
           try {
             $env:Path = "$env:SystemRoot\System32;$env:SystemRoot"
-            $process = Start-Process -FilePath $exe -WorkingDirectory $folder -PassThru
+            $process = Start-Process -FilePath $exe -ArgumentList @("$env:GITHUB_WORKSPACE") -WorkingDirectory $folder -PassThru
             if ($process.WaitForExit(5000)) {
               throw "edlite exited before the startup check finished (status $($process.ExitCode))."
             }
@@ -203,7 +203,7 @@ jobs:
           retention-days: 14
       - name: Capture macOS visual check
         run: |
-          stage/edlite.app/Contents/MacOS/edlite &
+          stage/edlite.app/Contents/MacOS/edlite "$GITHUB_WORKSPACE" &
           app_pid=$!
           trap 'kill "$app_pid" 2>/dev/null || true; wait "$app_pid" 2>/dev/null || true' EXIT
           sleep 3
