@@ -63,6 +63,12 @@ namespace {
 
 wxBitmap MakeToolbarBackgroundTransparent(wxBitmap bitmap)
 {
+    static const bool imageHandlersInitialized = [] {
+        wxInitAllImageHandlers();
+        return true;
+    }();
+    (void)imageHandlersInitialized;
+
     wxImage image = bitmap.ConvertToImage();
     if (!image.IsOk())
         return bitmap;
