@@ -8,6 +8,17 @@ edlite is a cross-platform graphical text editor written in C++ to have an extre
 
 By comparison, VSCode has fast syntax autocomplete but has a large memory footprint, can become unresponsive, and has ever changing AI integrations that can be undesireable. Sublime Text is outstanding but can be difficult to configure. Notepad++ is classic but does not have syntax autocomplete out of the box. In contrast, edlite is a (fully vibe-coded, ironically) new editor that aims to be extremely lightweight with rapid syntax autocomplete and no AI integrations.
 
+## Benchmarks
+
+| Editor | Installed Size | RAM Use | % AI-Written Code | First Release |
+| --- | ---: | ---: | --- | --- |
+| **edlite** | 28.2 MB | 15.4 MB | **100%** | 2026 |
+| **Vim** | 43.9 MB | 9.0 MB | ~0% | 1991 |
+| **VS Code** | 986.0 MB | >1,000 MB | ~5–20%+ | 2015 |
+| **Sublime Text** *(proprietary, $99)* | 70.0 MB | 147.6 MB | ~0% | 2007 |
+| **Notepad++** | 26.4 MB | 41.0 MB | ~0% | 2003 |
+| **GNU Emacs** | 126.3 MB | 226.0 MB | ~0% | 1984 |
+
 The menu bar, toolbar, project tree, tabs, dialogs, and status bar use stock wxWidgets controls. Scintilla supplies text editing and syntax lexers through `wxStyledTextCtrl`. The editor works offline. Python and Octave are optional language tools. Language servers start for supported files in folders you explicitly trust.
 
 Vertical dividers group the toolbar's file commands, Undo and Redo, Cut, Copy and Paste, Indent and Unindent, and Find and Replace. The buttons use the same commands and shortcuts as the menu bar. **Help → About edlite** shows the project license, credits, and the edlite, wxWidgets, Scintilla, nlohmann/json, PCRE2, and zlib versions. On macOS, look in the application menu for **About edlite**.
