@@ -20,7 +20,10 @@
 
 #ifdef _WIN32
 #include <wx/msw/wrapwin.h>
+#include <aclapi.h>
+#include <fcntl.h>
 #include <io.h>
+#include <objbase.h>
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -146,6 +149,74 @@ bool ReadRevision(HANDLE file, FileRevision& revision)
         revision.changed = FileTimeValue(info.ftCreationTime);
     }
     return true;
+}
+
+bool HasPrivateDacl(HANDLE file, PSID user)
+{
+    PSID owner = nullptr;
+    PACL acl = nullptr;
+    PSECURITY_DESCRIPTOR descriptor = nullptr;
+    if (GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+                        &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS)
+        return false;
+
+    SECURITY_DESCRIPTOR_CONTROL control{};
+    DWORD revision = 0;
+    void* entry = nullptr;
+    bool matches = owner && EqualSid(owner, user) && acl && acl->AceCount == 1
+        && GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED)
+        && GetAce(acl, 0, &entry);
+    if (matches) {
+        auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(entry);
+        matches = ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && ace->Header.AceFlags == 0
+            && ace->Mask == FILE_ALL_ACCESS && EqualSid(&ace->SidStart, user);
+    }
+    LocalFree(descriptor);
+    return matches;
+}
+
+HANDLE CreatePrivateSaveFile(const fs::path& path)
+{
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+        return INVALID_HANDLE_VALUE;
+    struct {
+        TOKEN_USER info;
+        BYTE sidSpace[SECURITY_MAX_SID_SIZE];
+    } user{};
+    DWORD size = 0;
+    const bool haveUser = GetTokenInformation(token, TokenUser, &user, sizeof(user), &size);
+    CloseHandle(token);
+    if (!haveUser)
+        return INVALID_HANDLE_VALUE;
+
+    struct {
+        ACL header;
+        ACCESS_ALLOWED_ACE entry;
+        BYTE sidSpace[SECURITY_MAX_SID_SIZE];
+    } acl{};
+    const PSID sid = user.info.User.Sid;
+    SECURITY_DESCRIPTOR descriptor{};
+    if (!InitializeAcl(&acl.header, sizeof(acl), ACL_REVISION)
+        || !AddAccessAllowedAce(&acl.header, ACL_REVISION, FILE_ALL_ACCESS, sid)
+        || !InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION)
+        || !SetSecurityDescriptorOwner(&descriptor, sid, FALSE)
+        || !SetSecurityDescriptorDacl(&descriptor, TRUE, &acl.header, FALSE)
+        || !SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED))
+        return INVALID_HANDLE_VALUE;
+
+    // Set permissions at creation, before another process can open the file.
+    SECURITY_ATTRIBUTES security{sizeof(security), &descriptor, FALSE};
+    const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE,
+                                   0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE || HasPrivateDacl(file, sid))
+        return file;
+
+    // Some filesystems cannot store or enforce the requested DACL.
+    FILE_DISPOSITION_INFO remove{TRUE};
+    SetFileInformationByHandle(file, FileDispositionInfo, &remove, sizeof(remove));
+    CloseHandle(file);
+    return INVALID_HANDLE_VALUE;
 }
 #else
 bool ReadRevision(const struct stat& info, FileRevision& revision)
@@ -545,9 +616,34 @@ struct StagedFile {
     bool Create(const fs::path& parent, wxFile& file, SavePrivacy privacy)
     {
 #ifdef _WIN32
-        (void)privacy;
-        path = wxFileName::CreateTempFileName(DisplayPath(parent / ".edlite-save-"), &file);
-        return !path.empty() && file.IsOpened() && Capture(file);
+        if (privacy == SavePrivacy::Normal) {
+            path = wxFileName::CreateTempFileName(DisplayPath(parent / ".edlite-save-"), &file);
+            return !path.empty() && file.IsOpened() && Capture(file);
+        }
+
+        GUID id{};
+        constexpr int guidStringSize = 39;
+        wchar_t suffix[guidStringSize]{};
+        if (FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id, suffix, guidStringSize))
+            return false;
+        const auto temporary = parent / (std::wstring(L".edlite-save-") + suffix);
+        path = DisplayPath(temporary);
+        const HANDLE handle = CreatePrivateSaveFile(temporary);
+        if (handle == INVALID_HANDLE_VALUE)
+            return false;
+        const int descriptor = _open_osfhandle(reinterpret_cast<std::intptr_t>(handle), _O_BINARY | _O_NOINHERIT);
+        if (descriptor >= 0) {
+            file.Attach(descriptor);
+            if (Capture(file))
+                return true;
+        }
+        FILE_DISPOSITION_INFO remove{TRUE};
+        SetFileInformationByHandle(handle, FileDispositionInfo, &remove, sizeof(remove));
+        if (descriptor >= 0)
+            file.Close();
+        else
+            CloseHandle(handle);
+        return false;
 #else
         // Hold directory handles so a rename cannot redirect the replacement
         // through a swapped staging or parent path.
@@ -702,12 +798,13 @@ struct StagedFile {
     }
 };
 
-bool CommitFile(const StagedFile& staging, const FileRevision& expected, wxString& error)
+bool CommitFile(const StagedFile& staging, const FileRevision& expected, [[maybe_unused]] SavePrivacy privacy,
+                wxString& error)
 {
 #ifdef _WIN32
     const auto source = NativePath(staging.path);
     const auto target = NativePath(expected.targetPath);
-    if (expected.exists) {
+    if (expected.exists && privacy == SavePrivacy::Normal) {
         // ReplaceFile preserves ACLs and named streams. Keep the original
         // available during the operation even on a partial ReplaceFile failure.
         auto backup = source;
@@ -726,7 +823,9 @@ bool CommitFile(const StagedFile& staging, const FileRevision& expected, wxStrin
                                   static_cast<unsigned long>(cause));
         return false;
     }
-    if (MoveFileExW(source.c_str(), target.c_str(), MOVEFILE_WRITE_THROUGH))
+    // Keep the new private DACL even when replacing an older recovery file.
+    const DWORD flags = MOVEFILE_WRITE_THROUGH | (expected.exists ? MOVEFILE_REPLACE_EXISTING : 0);
+    if (MoveFileExW(source.c_str(), target.c_str(), flags))
         return true;
 #else
     const auto target = NativePath(expected.targetPath).filename();
@@ -967,9 +1066,14 @@ bool SaveTextFile(const wxString& path, std::string_view utf8, TextEncoding enco
     StagedFile cleanup;
     wxFile staged;
     const auto target = NativePath(expected.targetPath);
-    if (!cleanup.Create(target.parent_path(), staged, privacy)) {
-        error = privacy == SavePrivacy::Private ? "Could not create a private temporary file on this filesystem."
-                                                : "Could not create a temporary file in the target directory.";
+    auto stagingPrivacy = privacy;
+#ifdef _WIN32
+    if (expected.exists)
+        stagingPrivacy = SavePrivacy::Private;
+#endif
+    if (!cleanup.Create(target.parent_path(), staged, stagingPrivacy)) {
+        error = stagingPrivacy == SavePrivacy::Private ? "Could not create a private temporary file on this filesystem."
+                                                       : "Could not create a temporary file in the target directory.";
         return false;
     }
 #ifndef _WIN32
@@ -1013,7 +1117,7 @@ bool SaveTextFile(const wxString& path, std::string_view utf8, TextEncoding enco
         error = "The temporary file changed before the save could finish.";
         return false;
     }
-    if (!CommitFile(cleanup, expected, error))
+    if (!CommitFile(cleanup, expected, privacy, error))
         return false;
     // A new POSIX destination is linked in without replacement. Remove the
     // temporary link before recording the resulting link count and ctime.
