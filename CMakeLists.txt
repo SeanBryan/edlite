@@ -119,6 +119,10 @@ set(edlite_license_files
     "${edlite_icon_dir}/ICON-LICENSE.md"
 )
 if(WIN32)
+    target_link_libraries(edlite PRIVATE advapi32 ole32)
+    if(TARGET edlite-file-storage-fuzz)
+        target_link_libraries(edlite-file-storage-fuzz PRIVATE advapi32 ole32)
+    endif()
     enable_language(RC)
     configure_file(packaging/edlite.rc.in generated/edlite.rc @ONLY)
     set(edlite_windows_resource "${CMAKE_CURRENT_BINARY_DIR}/generated/edlite.rc")
