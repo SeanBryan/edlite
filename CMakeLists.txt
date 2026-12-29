@@ -88,6 +88,31 @@ else()
 endif()
 target_link_libraries(edlite PRIVATE nlohmann_json::nlohmann_json Threads::Threads ZLIB::ZLIB ${PCRE2_LIBRARY})
 
+option(EDLITE_BUILD_FUZZERS "Build libFuzzer targets" OFF)
+if(EDLITE_BUILD_FUZZERS)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "EDLITE_BUILD_FUZZERS requires Clang with libFuzzer support.")
+    endif()
+
+    add_executable(edlite-file-storage-fuzz
+        tests/fuzz/FileStorageFuzz.cpp
+        src/FileStorage.cpp
+    )
+    target_include_directories(edlite-file-storage-fuzz PRIVATE src)
+    target_compile_features(edlite-file-storage-fuzz PRIVATE cxx_std_17)
+    if(TARGET wx::base)
+        target_link_libraries(edlite-file-storage-fuzz PRIVATE wx::base)
+    elseif(TARGET wxWidgets::wxWidgets)
+        target_link_libraries(edlite-file-storage-fuzz PRIVATE wxWidgets::wxWidgets)
+    else()
+        target_link_libraries(edlite-file-storage-fuzz PRIVATE ${wxWidgets_LIBRARIES})
+    endif()
+    target_compile_options(edlite-file-storage-fuzz PRIVATE
+        -fsanitize=fuzzer-no-link,address,undefined -fno-omit-frame-pointer)
+    target_link_options(edlite-file-storage-fuzz PRIVATE
+        -fsanitize=fuzzer,address,undefined)
+endif()
+
 set(edlite_license_files
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     "${CMAKE_CURRENT_SOURCE_DIR}/NOTICE.md"
