@@ -1,5 +1,7 @@
 # edlite 1.4.3
 
+[![OctoCounts](https://api.octocounts.com/badge/SeanBryan/edlite/branch/main)](https://octocounts.com/github/SeanBryan/edlite/tree/main)
+
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 
 ![edlite app icon](packaging/icons/edlite-48.png)
