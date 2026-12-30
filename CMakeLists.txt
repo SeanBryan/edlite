@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 
 cmake_minimum_required(VERSION 3.16)
-project(edlite VERSION 1.4.3 LANGUAGES CXX)
+project(edlite VERSION 1.4.4 LANGUAGES CXX)
 
 set(EDLITE_SOURCE_ARCHIVE "" CACHE FILEPATH "Matching source ZIP to include in the installed package")
 if(EDLITE_SOURCE_ARCHIVE)
@@ -119,6 +119,10 @@ set(edlite_license_files
     "${edlite_icon_dir}/ICON-LICENSE.md"
 )
 if(WIN32)
+    target_link_libraries(edlite PRIVATE advapi32 ole32)
+    if(TARGET edlite-file-storage-fuzz)
+        target_link_libraries(edlite-file-storage-fuzz PRIVATE advapi32 ole32)
+    endif()
     enable_language(RC)
     configure_file(packaging/edlite.rc.in generated/edlite.rc @ONLY)
     set(edlite_windows_resource "${CMAKE_CURRENT_BINARY_DIR}/generated/edlite.rc")

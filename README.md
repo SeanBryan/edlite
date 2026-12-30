@@ -1,4 +1,4 @@
-# edlite 1.4.3
+# edlite 1.4.4
 
 [![OctoCounts](https://api.octocounts.com/badge/SeanBryan/edlite/branch/main)](https://octocounts.com/github/SeanBryan/edlite/tree/main)
 

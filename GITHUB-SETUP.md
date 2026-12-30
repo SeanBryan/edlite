@@ -6,7 +6,7 @@ This guide uses the GitHub website for creating the repository, uploading files,
 
 ## 1. Extract the source bundle
 
-Extract **edlite-1.4.3-github.zip** into a new local folder. Open the folder until you can see `CMakeLists.txt` beside `README.md` and `src`. Those are the items that belong at the repository root.
+Extract **edlite-1.4.4-github.zip** into a new local folder. Open the folder until you can see `CMakeLists.txt` beside `README.md` and `src`. Those are the items that belong at the repository root.
 
 ```text
 CMakeLists.txt
@@ -21,7 +21,7 @@ packaging/
 .github/workflows/build.yml
 ```
 
-Keep the `src`, `ci`, and `packaging` directory structure intact. The workflow file may be hidden in a desktop file browser. On macOS Finder, **Command+Shift+.** toggles hidden files. The separate `edlite-1.4.3-build.yml` download contains the same workflow text if you prefer to open it directly.
+Keep the `src`, `ci`, and `packaging` directory structure intact. The workflow file may be hidden in a desktop file browser. On macOS Finder, **Command+Shift+.** toggles hidden files. The separate `edlite-1.4.4-build.yml` download contains the same workflow text if you prefer to open it directly.
 
 ## 2. Create the repository
 
@@ -36,7 +36,7 @@ For an existing repository, open its **Code** tab and follow the same upload ste
 1. At the repository root, select **Add file → Upload files**.
 2. From the extracted folder, drag in `src`, `ci`, `packaging`, `CMakeLists.txt`, `README.md`, `GITHUB-SETUP.md`, `LICENSE`, and `NOTICE.md`. Include `.gitignore` if it is visible. Drag each folder as a folder to retain its paths. Leave `.github` for the next step.
 3. Check the upload preview. It should contain paths such as `src/Main.cpp`, `ci/package-windows.sh`, and `packaging/edlite.desktop`, with `CMakeLists.txt` at the top level. Upload the extracted items themselves.
-4. Enter a commit message such as `Import edlite 1.4.3`. Commit to the default branch for a new repository. If you chose a new branch, open the offered pull request and merge it when ready.
+4. Enter a commit message such as `Import edlite 1.4.4`. Commit to the default branch for a new repository. If you chose a new branch, open the offered pull request and merge it when ready.
 
 If the uploader skipped `.gitignore`, use **Add file → Create new file**, enter `.gitignore`, and paste the archive's file contents. It keeps local build outputs out of future commits. The source upload fits within GitHub's 100-file browser limit. [Browser upload limits](https://docs.github.com/en/repositories/working-with-files/managing-files/adding-a-file-to-a-repository) · [Creating files in the browser](https://docs.github.com/en/repositories/working-with-files/managing-files/creating-new-files)
 
@@ -44,7 +44,7 @@ If the uploader skipped `.gitignore`, use **Add file → Create new file**, ente
 
 1. From the root of the **Code** tab, select **Add file → Create new file**.
 2. In the file-name box, enter `.github/workflows/build.yml`. The two `/` characters create the nested folders in the web editor.
-3. Open `.github/workflows/build.yml` from the extracted bundle or open the separate `edlite-1.4.3-build.yml` download. Copy its entire contents into GitHub's file editor, including the license comment at the top. Paste the YAML as plain text and keep its indentation.
+3. Open `.github/workflows/build.yml` from the extracted bundle or open the separate `edlite-1.4.4-build.yml` download. Copy its entire contents into GitHub's file editor, including the license comment at the top. Paste the YAML as plain text and keep its indentation.
 4. Choose **Commit changes…** and give the commit a message such as `Build and package edlite on GitHub Actions`. Commit it to the default branch or merge the workflow pull request.
 5. Return to **Code** and verify the workflow is at `.github/workflows/build.yml`. In **Actions**, select **Build edlite** and open the run for your workflow commit.
 
@@ -59,7 +59,7 @@ Open the successful run under **Actions → Build edlite**. Find **Artifacts** o
 | Artifact | Payload | Run or install |
 | --- | --- | --- |
 | `edlite-windows-x64` | `edlite-windows-x64.zip` | Extract the inner ZIP. Open `edlite/edlite.exe` and keep the adjoining DLLs with it. The editor can run without MSYS2 on the destination PC. |
-| `edlite-linux-ubuntu24.04-x64` | `edlite_1.4.3_amd64.deb` | On Ubuntu 24.04 x64 or Ubuntu 24.04 in WSL, open a terminal in the download directory and run `sudo apt install ./edlite_1.4.3_amd64.deb`. Launch edlite from the desktop menu or run `/usr/bin/edlite`. For other Linux distributions, use the README's source build instructions. |
+| `edlite-linux-ubuntu24.04-x64` | `edlite_1.4.4_amd64.deb` | On Ubuntu 24.04 x64 or Ubuntu 24.04 in WSL, open a terminal in the download directory and run `sudo apt install ./edlite_1.4.4_amd64.deb`. Launch edlite from the desktop menu or run `/usr/bin/edlite`. For other Linux distributions, use the README's source build instructions. |
 | `edlite-macos-arm64` | `edlite-macos-arm64.zip` | Extract the inner ZIP on Apple Silicon macOS 15 or later, move `edlite.app` to Applications, and open it. The app is ad-hoc signed. See Apple's guidance if Gatekeeper prompts when opening your own verified build. |
 
 The editor packages contain the app and its required runtime support, with Linux shared dependencies installed by APT. Set up optional language servers on the machine where the editor runs. The [README language setup](README.md#set-up-autocomplete) includes Windows Conda instructions. The macOS job produces an Apple Silicon app. An Intel Mac can build a native app from source using the macOS instructions in the README. [Apple guidance for opening apps](https://support.apple.com/en-us/102445)
@@ -68,7 +68,7 @@ Each package includes the [GPLv3 text](LICENSE), third-party notices, and a `edl
 
 ## Optional permanent download page
 
-After testing the artifacts, open the repository's **Releases** page and choose **Draft a new release**. Select a tag such as `v1.4.3` targeting the commit you tested. Attach the inner Windows and macOS ZIPs and the Linux `.deb` as release assets. Keep the included source archives and notices with the packages. Publish the release when ready. [Creating and publishing a GitHub release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+After testing the artifacts, open the repository's **Releases** page and choose **Draft a new release**. Select a tag such as `v1.4.4` targeting the commit you tested. Attach the inner Windows and macOS ZIPs and the Linux `.deb` as release assets. Keep the included source archives and notices with the packages. Publish the release when ready. [Creating and publishing a GitHub release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
 
 ## What each CI job does
 
