@@ -44,10 +44,13 @@ bool SameFileIdentity(const FileRevision& first, const FileRevision& second);
 // Inspect metadata without reading file contents. A missing file in an existing
 // directory is a valid revision, with exists == false.
 bool InspectFile(const wxString& path, FileRevision& revision, wxString& error);
+bool CreateRecoveryDirectory(const wxString& path);
+// A missing file is allowed when checking the destination of a recovery save.
+bool IsPrivateRecoveryPath(const wxString& path, bool directory);
 bool ReadTextFile(const wxString& path, TextFile& file, wxString& error,
                   std::optional<TextEncoding> encoding = {},
                   std::uint64_t maxBytes = std::numeric_limits<int>::max() - 1,
-                  bool allowSymlinks = true);
+                  bool allowSymlinks = true, bool requirePrivate = false);
 // Read bounded project metadata through the same checked, no-symlink path.
 bool ReadLocalFileBytes(const wxString& path, std::string& bytes, FileRevision& revision,
                         wxString& error, std::uint64_t maxBytes);

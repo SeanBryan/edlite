@@ -8,16 +8,9 @@
 
 #include <nlohmann/json.hpp>
 
-#include <cerrno>
 #include <exception>
 #include <system_error>
 #include <utility>
-#ifdef _WIN32
-#include <wx/msw/wrapwin.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 namespace edlite {
 namespace {
@@ -62,34 +55,6 @@ FileRevision RestoreRevision(const Json& data)
     revision.changed = data.value("changed", std::int64_t{});
     revision.changedFraction = data.value("changedFraction", std::int64_t{});
     return revision;
-}
-
-bool PrivateDirectory(const wxString& path)
-{
-#ifdef _WIN32
-    const DWORD attributes = GetFileAttributesW(path.wc_str());
-    return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY)
-        && !(attributes & FILE_ATTRIBUTE_REPARSE_POINT);
-#else
-    struct stat info{};
-    return lstat(path.utf8_str().data(), &info) == 0 && S_ISDIR(info.st_mode)
-        && info.st_uid == geteuid() && !(info.st_mode & 077);
-#endif
-}
-
-bool PrivateSessionFile(const wxString& path)
-{
-#ifdef _WIN32
-    const DWORD attributes = GetFileAttributesW(path.wc_str());
-    if (attributes == INVALID_FILE_ATTRIBUTES)
-        return GetLastError() == ERROR_FILE_NOT_FOUND;
-    return !(attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT));
-#else
-    struct stat info{};
-    if (lstat(path.utf8_str().data(), &info) != 0)
-        return errno == ENOENT;
-    return S_ISREG(info.st_mode) && info.st_uid == geteuid() && !(info.st_mode & 077);
-#endif
 }
 
 wxString SessionDirectory()
@@ -188,21 +153,21 @@ void SessionStore::Work()
 bool SessionStore::Open(const wxString& directory, wxString& error)
 {
     if (ready_) {
-        if (PrivateDirectory(directory) && PrivateSessionFile(path_))
+        if (IsPrivateRecoveryPath(directory, true) && IsPrivateRecoveryPath(path_, false))
             return true;
         error = "The session recovery location is no longer private.";
         return false;
     }
-    if (!wxFileName::DirExists(directory) && !wxFileName::Mkdir(directory, 0700, wxPATH_MKDIR_FULL)) {
+    if (!CreateRecoveryDirectory(directory)) {
         error = "Could not create the session recovery directory.";
         return false;
     }
-    if (!PrivateDirectory(directory)) {
+    if (!IsPrivateRecoveryPath(directory, true)) {
         error = "The session recovery directory is not private.";
         return false;
     }
     path_ = wxFileName(directory, "session.json").GetFullPath();
-    if (!PrivateSessionFile(path_)) {
+    if (!IsPrivateRecoveryPath(path_, false)) {
         error = "The recovery file must be a private regular file.";
         return false;
     }
@@ -236,9 +201,10 @@ bool SessionStore::Load(SessionState& session, wxString& error)
         return false;
     }
     TextFile file;
-    if (!ReadTextFile(revision_.targetPath, file, error, {}, maxSessionBytes, false)
+    if (!ReadTextFile(revision_.targetPath, file, error, {}, maxSessionBytes, false, true)
         || file.revision != revision_) {
-        error = "The recovery file changed while reading it.";
+        if (error.empty())
+            error = "The recovery file changed while reading it.";
         readFailed_ = true;
         return false;
     }

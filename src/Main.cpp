@@ -177,22 +177,19 @@ wxString AbsolutePath(const wxString& path)
 
 bool SamePath(const wxString& first, const wxString& second)
 {
-#ifdef __WXMSW__
-    return first.CmpNoCase(second) == 0;
-#else
+    // Windows also supports directories with case-sensitive names.
     return first == second;
-#endif
 }
 
 bool InsideFolder(const wxString& path, const wxString& folder)
 {
     if (path.empty() || folder.empty())
         return false;
-    wxFileName relative(path);
-    if (!relative.MakeRelativeTo(folder) || !relative.IsRelative())
+    wxFileName file(path), root = wxFileName::DirName(folder);
+    if (!file.IsAbsolute() || !root.IsAbsolute()
+        || !file.Normalize(wxPATH_NORM_DOTS) || !root.Normalize(wxPATH_NORM_DOTS))
         return false;
-    const auto components = relative.GetDirs();
-    return components.empty() || components.front() != "..";
+    return file.GetPathWithSep().StartsWith(root.GetPathWithSep());
 }
 
 wxString CanonicalFolder(const wxString& path)

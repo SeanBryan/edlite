@@ -7,8 +7,8 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <iterator>
 #include <map>
 #include <mutex>
@@ -18,6 +18,15 @@
 #include <unordered_set>
 #include <utility>
 #include <wx/tokenzr.h>
+
+#ifdef _WIN32
+#include <wx/msw/wrapwin.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <wx/file.h>
+#endif
 
 namespace edlite {
 namespace {
@@ -188,6 +197,46 @@ void AddNameList(std::string_view text, AddName addName)
     }
 }
 
+std::string ReadSource(const fs::path& path, std::size_t limit, bool followLink)
+{
+    // Inspect the same open file used for the bounded read.
+#ifdef _WIN32
+    const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        followLink ? FILE_ATTRIBUTE_NORMAL : FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (handle == INVALID_HANDLE_VALUE)
+        return {};
+    const std::unique_ptr<void, decltype(&CloseHandle)> file(handle, CloseHandle);
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileType(file.get()) != FILE_TYPE_DISK || !GetFileInformationByHandle(file.get(), &info)
+        || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        return {};
+    const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+#else
+    // A file in the directory listing could have been replaced by a FIFO.
+    const int flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY;
+    const wxFile file(open(path.c_str(), flags | (followLink ? 0 : O_NOFOLLOW)));
+    struct stat info{};
+    if (!file.IsOpened() || fstat(file.fd(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0)
+        return {};
+    const auto size = static_cast<std::uintmax_t>(info.st_size);
+#endif
+    if (size == 0 || size > limit)
+        return {};
+    std::string source(static_cast<std::size_t>(size), '\0');
+#ifdef _WIN32
+    DWORD count = 0;
+    if (!ReadFile(file.get(), source.data(), static_cast<DWORD>(source.size()), &count, nullptr))
+        return {};
+#else
+    const auto count = read(file.fd(), source.data(), source.size());
+    if (count < 0)
+        return {};
+#endif
+    source.resize(static_cast<std::size_t>(count));
+    return source;
+}
+
 // Scan budgets keep huge trees and generated sources from consuming unbounded
 // memory. Each project and its external libraries have independent budgets.
 class Scanner {
@@ -197,7 +246,8 @@ public:
     {
     }
 
-    void AddFile(const fs::path& path, const LanguageIntelligence* library, WordSets& words)
+    void AddFile(const fs::path& path, const LanguageIntelligence* library, WordSets& words,
+                 bool followLink = false)
     {
         if (path.empty() || Stopped())
             return;
@@ -223,16 +273,7 @@ public:
         if (!nameList && syntax.readContents && !syntax.readContents(extension, library != nullptr))
             return;
 
-        std::error_code error;
-        const auto size = fs::file_size(path, error);
-        if (error || size == 0 || size > MaxFileBytes || size > MaxScanBytes - bytes_)
-            return;
-        std::ifstream file(path, std::ios::binary);
-        if (!file)
-            return;
-        std::string source(static_cast<std::size_t>(size), '\0');
-        file.read(source.data(), static_cast<std::streamsize>(source.size()));
-        source.resize(static_cast<std::size_t>(file.gcount()));
+        const auto source = ReadSource(path, std::min(MaxFileBytes, MaxScanBytes - bytes_), followLink);
         bytes_ += source.size();
         if (source.find('\0') != std::string::npos)
             return; // Skip binary, including unsupported encodings such as UTF-16.
@@ -249,7 +290,7 @@ public:
             return;
         std::error_code error;
         if (fs::is_regular_file(root, error)) {
-            AddFile(root, library, words);
+            AddFile(root, library, words, true);
             return;
         }
         fs::recursive_directory_iterator entry(root, fs::directory_options::skip_permission_denied, error);
@@ -359,7 +400,7 @@ private:
             WordSets project;
             Scanner projectScan(latest_, revision);
             if (request.projectRoot.empty())
-                projectScan.AddFile(request.currentFile, nullptr, project);
+                projectScan.AddFile(request.currentFile, nullptr, project, true);
             else
                 projectScan.AddRoot(request.projectRoot, nullptr, project);
             if (latest_.load() != revision)

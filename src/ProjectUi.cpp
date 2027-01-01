@@ -24,6 +24,21 @@
 
 #include <map>
 
+#ifdef _WIN32
+#include <iterator>
+#include <wx/msw/wrapwin.h>
+#include <winternl.h>
+#else
+#include <cstdio>
+#include <filesystem>
+#include <fcntl.h>
+#include <unistd.h>
+#ifdef __linux__
+#include <linux/fs.h>
+#include <sys/syscall.h>
+#endif
+#endif
+
 namespace edlite {
 
 namespace {
@@ -48,6 +63,89 @@ public:
     wxString path;
     bool isDirectory;
 };
+
+// An empty new name means delete. Both operations use the verified object or directory handle.
+bool ChangeTreeEntry(const wxString& path, bool directory, const wxString& newName = {})
+{
+#ifdef _WIN32
+    const auto name = newName.ToStdWstring();
+    auto expected = path.ToStdWstring();
+    std::replace(expected.begin(), expected.end(), L'/', L'\\');
+    if (expected.compare(0, 4, L"\\\\?\\") != 0)
+        expected = expected.compare(0, 2, L"\\\\") == 0 ? L"\\\\?\\UNC\\" + expected.substr(2) : L"\\\\?\\" + expected;
+    std::wstring resolved(expected.size() + 1, L'\0');
+    const HANDLE entry = CreateFileW(expected.c_str(), DELETE | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (entry == INVALID_HANDLE_VALUE)
+        return false;
+    FILE_ATTRIBUTE_TAG_INFO attributes{};
+    bool changed = false;
+    if (GetFinalPathNameByHandleW(entry, resolved.data(), static_cast<DWORD>(resolved.size()), FILE_NAME_NORMALIZED)
+            == expected.size() && resolved.compare(0, expected.size(), expected) == 0
+        && GetFileInformationByHandleEx(entry, FileAttributeTagInfo, &attributes, sizeof(attributes))
+        && ((attributes.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) == directory
+        && (!directory || !(attributes.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))) {
+        if (newName.empty()) {
+            FILE_DISPOSITION_INFO remove{TRUE};
+            changed = SetFileInformationByHandle(entry, FileDispositionInfo, &remove, sizeof(remove));
+        } else {
+            // The native rename with a single name and a null root stays in the source directory.
+            struct {
+                DWORD flags;
+                HANDLE root;
+                DWORD nameBytes;
+                wchar_t name[256];
+            } rename{};
+            // The SDK's user-mode headers can omit the full FILE_INFORMATION_CLASS enum.
+            constexpr int fileRenameInformation = 10;
+            using SetInformation = NTSTATUS (NTAPI *)(HANDLE, PIO_STATUS_BLOCK, PVOID, ULONG, int);
+            const auto address = reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"),
+                                                                        "NtSetInformationFile"));
+            const auto set = reinterpret_cast<SetInformation>(address);
+            IO_STATUS_BLOCK status{};
+            if (set && name.size() < std::size(rename.name)) {
+                rename.nameBytes = static_cast<DWORD>(name.size() * sizeof(wchar_t));
+                std::copy(name.begin(), name.end(), rename.name);
+                changed = set(entry, &status, &rename, sizeof(rename), fileRenameInformation) >= 0;
+            }
+        }
+    }
+    return CloseHandle(entry) && changed;
+#else
+    const auto utf8 = path.utf8_str();
+    if (!utf8.data())
+        return false;
+    const auto source = std::filesystem::u8path(utf8.data());
+    const auto leaf = source.filename();
+    const auto components = source.parent_path().relative_path();
+    const auto name = newName.utf8_str();
+    constexpr int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int parent = open(source.root_path().c_str(), flags);
+    // Walk each component without following links, then use only leaf names.
+    for (const auto& component : components) {
+        if (parent < 0)
+            return false;
+        const int child = openat(parent, component.c_str(), flags);
+        close(parent);
+        parent = child;
+    }
+    if (parent < 0)
+        return false;
+    bool changed = false;
+    if (newName.empty()) {
+        changed = unlinkat(parent, leaf.c_str(), directory ? AT_REMOVEDIR : 0) == 0;
+    } else if (name.data()) {
+#if defined(__linux__) && defined(SYS_renameat2)
+        changed = syscall(SYS_renameat2, parent, leaf.c_str(), parent, name.data(), RENAME_NOREPLACE) == 0;
+#elif defined(__APPLE__) && defined(RENAME_EXCL)
+        changed = renameatx_np(parent, leaf.c_str(), parent, name.data(), RENAME_EXCL) == 0;
+#endif
+    }
+    close(parent);
+    return changed;
+#endif
+}
 
 }  // namespace
 
@@ -414,6 +512,7 @@ void MainFrame::TreeOperation(int operation)
     const auto* item = static_cast<TreePath*>(tree_->GetItemData(selection));
     if (!item)
         return;
+    const wxString root = folder_;
     const wxString path = item->path;
     const bool isDirectory = item->isDirectory;
     const bool creating = operation == treeNewFileId || operation == treeNewFolderId;
@@ -443,9 +542,10 @@ void MainFrame::TreeOperation(int operation)
     }
     if (operation == treeDeleteId) {
         if (wxMessageBox("Permanently delete this file or empty folder?\n\n" + path, "Confirm Delete",
-                         wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES)
+                         wxYES_NO | wxNO_DEFAULT | wxICON_WARNING, this) != wxYES
+            || closing_ || !SamePath(root, folder_))
             return;
-        if (!(isDirectory ? wxFileName::Rmdir(path) : wxRemoveFile(path)))
+        if (!ChangeTreeEntry(path, isDirectory))
             wxMessageBox("Delete failed. Folders must be empty.", "Folder Explorer", wxOK | wxICON_ERROR, this);
         UpdateFolderExplorer();
         return;
@@ -454,7 +554,7 @@ void MainFrame::TreeOperation(int operation)
         : operation == treeNewFolderId ? "New Folder" : "New File";
     wxTextEntryDialog dialog(this, "Name in " + canonical, title,
                              operation == treeRenameId ? wxFileName(path).GetFullName() : wxString());
-    if (dialog.ShowModal() != wxID_OK)
+    if (dialog.ShowModal() != wxID_OK || closing_ || !SamePath(root, folder_))
         return;
     auto name = dialog.GetValue();
     name.Trim().Trim(false);
@@ -468,7 +568,7 @@ void MainFrame::TreeOperation(int operation)
     bool done = false;
     wxString error;
     if (operation == treeRenameId) {
-        done = wxRenameFile(path, destination, false);
+        done = ChangeTreeEntry(path, isDirectory, name);
     } else if (operation == treeNewFolderId) {
         done = wxFileName::Mkdir(destination);
     } else {

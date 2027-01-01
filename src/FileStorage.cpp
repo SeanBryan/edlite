@@ -35,6 +35,7 @@
 #include <sys/vfs.h>
 #include <sys/xattr.h>
 #elif defined(__APPLE__)
+#include <sys/acl.h>
 #include <sys/mount.h>
 #endif
 #endif
@@ -123,6 +124,22 @@ std::optional<fs::path> ResolveTarget(const wxString& path, wxString& error, boo
 }
 
 #ifdef _WIN32
+struct CurrentUser {
+    TOKEN_USER info{};
+    BYTE sidSpace[SECURITY_MAX_SID_SIZE]{};
+
+    PSID Sid()
+    {
+        HANDLE token = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
+            return nullptr;
+        DWORD size = 0;
+        const bool ok = GetTokenInformation(token, TokenUser, this, sizeof(*this), &size);
+        CloseHandle(token);
+        return ok ? info.User.Sid : nullptr;
+    }
+};
+
 std::int64_t FileTimeValue(FILETIME time)
 {
     return static_cast<std::int64_t>((static_cast<std::uint64_t>(time.dwHighDateTime) << 32) | time.dwLowDateTime);
@@ -151,64 +168,76 @@ bool ReadRevision(HANDLE file, FileRevision& revision)
     return true;
 }
 
-bool HasPrivateDacl(HANDLE file, PSID user)
+bool HasPrivateDacl(HANDLE file, PSID user, bool allowLegacy = false)
 {
     PSID owner = nullptr;
     PACL acl = nullptr;
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+    if (!user || GetSecurityInfo(file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                         &owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS)
         return false;
 
     SECURITY_DESCRIPTOR_CONTROL control{};
     DWORD revision = 0;
     void* entry = nullptr;
-    bool matches = owner && EqualSid(owner, user) && acl && acl->AceCount == 1
-        && GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED)
-        && GetAce(acl, 0, &entry);
-    if (matches) {
+    bool matches = owner && EqualSid(owner, user) && acl && acl->AceCount != 0;
+    if (!allowLegacy)
+        matches = matches && acl->AceCount == 1
+            && GetSecurityDescriptorControl(descriptor, &control, &revision) && (control & SE_DACL_PROTECTED);
+    for (WORD i = 0; matches && i < acl->AceCount; ++i) {
+        if (!GetAce(acl, i, &entry)) {
+            matches = false;
+            break;
+        }
+        const auto* header = static_cast<ACE_HEADER*>(entry);
+        if (allowLegacy && header->AceType == ACCESS_DENIED_ACE_TYPE)
+            continue;
+        if (header->AceType != ACCESS_ALLOWED_ACE_TYPE) {
+            matches = false;
+            break;
+        }
         auto* ace = static_cast<ACCESS_ALLOWED_ACE*>(entry);
-        matches = ace->Header.AceType == ACCESS_ALLOWED_ACE_TYPE && ace->Header.AceFlags == 0
-            && ace->Mask == FILE_ALL_ACCESS && EqualSid(&ace->SidStart, user);
+        PSID sid = &ace->SidStart;
+        // Existing AppData directories may also grant access to Windows and local administrators.
+        matches = allowLegacy ? (EqualSid(sid, user) || IsWellKnownSid(sid, WinLocalSystemSid)
+                                  || IsWellKnownSid(sid, WinBuiltinAdministratorsSid))
+                              : (ace->Header.AceFlags == 0 && ace->Mask == FILE_ALL_ACCESS && EqualSid(sid, user));
     }
     LocalFree(descriptor);
     return matches;
 }
 
-HANDLE CreatePrivateSaveFile(const fs::path& path)
-{
-    HANDLE token = nullptr;
-    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token))
-        return INVALID_HANDLE_VALUE;
-    struct {
-        TOKEN_USER info;
-        BYTE sidSpace[SECURITY_MAX_SID_SIZE];
-    } user{};
-    DWORD size = 0;
-    const bool haveUser = GetTokenInformation(token, TokenUser, &user, sizeof(user), &size);
-    CloseHandle(token);
-    if (!haveUser)
-        return INVALID_HANDLE_VALUE;
-
+struct PrivateSecurity {
     struct {
         ACL header;
         ACCESS_ALLOWED_ACE entry;
         BYTE sidSpace[SECURITY_MAX_SID_SIZE];
     } acl{};
-    const PSID sid = user.info.User.Sid;
     SECURITY_DESCRIPTOR descriptor{};
-    if (!InitializeAcl(&acl.header, sizeof(acl), ACL_REVISION)
-        || !AddAccessAllowedAce(&acl.header, ACL_REVISION, FILE_ALL_ACCESS, sid)
-        || !InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION)
-        || !SetSecurityDescriptorOwner(&descriptor, sid, FALSE)
-        || !SetSecurityDescriptorDacl(&descriptor, TRUE, &acl.header, FALSE)
-        || !SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED))
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), &descriptor, FALSE};
+
+    bool Initialize(PSID sid)
+    {
+        return sid && InitializeAcl(&acl.header, sizeof(acl), ACL_REVISION)
+            && AddAccessAllowedAce(&acl.header, ACL_REVISION, FILE_ALL_ACCESS, sid)
+            && InitializeSecurityDescriptor(&descriptor, SECURITY_DESCRIPTOR_REVISION)
+            && SetSecurityDescriptorOwner(&descriptor, sid, FALSE)
+            && SetSecurityDescriptorDacl(&descriptor, TRUE, &acl.header, FALSE)
+            && SetSecurityDescriptorControl(&descriptor, SE_DACL_PROTECTED, SE_DACL_PROTECTED);
+    }
+};
+
+HANDLE CreatePrivateSaveFile(const fs::path& path)
+{
+    CurrentUser user;
+    PrivateSecurity security;
+    const PSID sid = user.Sid();
+    if (!security.Initialize(sid))
         return INVALID_HANDLE_VALUE;
 
     // Set permissions at creation, before another process can open the file.
-    SECURITY_ATTRIBUTES security{sizeof(security), &descriptor, FALSE};
     const HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | DELETE,
-                                   0, &security, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+                                   0, &security.attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file == INVALID_HANDLE_VALUE || HasPrivateDacl(file, sid))
         return file;
 
@@ -219,6 +248,22 @@ HANDLE CreatePrivateSaveFile(const fs::path& path)
     return INVALID_HANDLE_VALUE;
 }
 #else
+bool HasPrivatePermissions(int descriptor, const struct stat& info)
+{
+    if (info.st_uid != geteuid() || (info.st_mode & 077))
+        return false;
+#ifdef __APPLE__
+    const auto acl = acl_get_fd_np(descriptor, ACL_TYPE_EXTENDED);
+    if (!acl)
+        return errno == ENOENT;
+    acl_free(acl);
+    return false;
+#else
+    (void)descriptor;
+    return true;
+#endif
+}
+
 bool ReadRevision(const struct stat& info, FileRevision& revision)
 {
     if (!S_ISREG(info.st_mode) || info.st_size < 0)
@@ -675,6 +720,8 @@ struct StagedFile {
                 return false;
             synthesizedModes = true;
         }
+        if (privacy == SavePrivacy::Private && !HasPrivatePermissions(directoryFd, opened))
+            return false;
         // Let the kernel apply umask and a default ACL to ordinary new files.
         const mode_t permissions = privacy == SavePrivacy::Private ? 0600 : 0666;
         const int descriptor = openat(directoryFd, "text", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
@@ -687,7 +734,7 @@ struct StagedFile {
             return false;
         struct stat staged{};
         return fstat(descriptor, &staged) == 0 && staged.st_uid == geteuid() && staged.st_nlink == 1
-            && (privacy != SavePrivacy::Private || !(staged.st_mode & 077));
+            && (privacy != SavePrivacy::Private || HasPrivatePermissions(descriptor, staged));
 #endif
     }
 
@@ -934,9 +981,48 @@ bool InspectFile(const wxString& path, FileRevision& revision, wxString& error)
     return InspectPath(path, revision, error, true);
 }
 
+bool CreateRecoveryDirectory(const wxString& path)
+{
+#ifdef _WIN32
+    CurrentUser user;
+    PrivateSecurity security;
+    return security.Initialize(user.Sid())
+        && (CreateDirectoryW(path.wc_str(), &security.attributes) || GetLastError() == ERROR_ALREADY_EXISTS);
+#else
+    return wxFileName::DirExists(path) || wxFileName::Mkdir(path, 0700, wxPATH_MKDIR_FULL);
+#endif
+}
+
+bool IsPrivateRecoveryPath(const wxString& path, bool directory)
+{
+#ifdef _WIN32
+    const HANDLE file = CreateFileW(path.wc_str(), READ_CONTROL | FILE_READ_ATTRIBUTES,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return !directory && GetLastError() == ERROR_FILE_NOT_FOUND;
+    CurrentUser user;
+    BY_HANDLE_FILE_INFORMATION info{};
+    const bool ok = GetFileType(file) == FILE_TYPE_DISK && GetFileInformationByHandle(file, &info)
+        && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
+        && directory == bool(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+        && HasPrivateDacl(file, user.Sid(), true);
+    CloseHandle(file);
+#else
+    const int fd = open(NativePath(path).c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return !directory && errno == ENOENT;
+    struct stat info{};
+    const bool ok = fstat(fd, &info) == 0 && (directory ? S_ISDIR(info.st_mode) : S_ISREG(info.st_mode))
+        && HasPrivatePermissions(fd, info);
+    close(fd);
+#endif
+    return ok;
+}
+
 static bool ReadFileBytes(const wxString& path, std::string& bytes, FileRevision& revision,
                           wxString& error, std::uint64_t maxBytes, bool allowSymlinks,
-                          std::optional<std::uint64_t> offset = {})
+                          std::optional<std::uint64_t> offset = {}, bool requirePrivate = false)
 {
     wxLogNull quiet;
     FileRevision inspectedRevision;
@@ -958,11 +1044,21 @@ static bool ReadFileBytes(const wxString& path, std::string& bytes, FileRevision
     FileRevision opened;
     opened.targetPath = inspectedRevision.targetPath;
 #ifdef _WIN32
-    if (!source.Open(inspectedRevision.targetPath)) {
+    const HANDLE handle = CreateFileW(inspectedRevision.targetPath.wc_str(), GENERIC_READ,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    const int descriptor = handle == INVALID_HANDLE_VALUE ? -1
+        : _open_osfhandle(reinterpret_cast<std::intptr_t>(handle), _O_RDONLY | _O_BINARY | _O_NOINHERIT);
+    if (descriptor < 0) {
+        if (handle != INVALID_HANDLE_VALUE)
+            CloseHandle(handle);
         error = "Could not open the file.";
         return false;
     }
-    const bool inspected = ReadRevision(reinterpret_cast<HANDLE>(_get_osfhandle(source.fd())), opened);
+    source.Attach(descriptor);
+    const bool inspected = ReadRevision(handle, opened);
+    CurrentUser user;
+    const bool privateFile = !requirePrivate || HasPrivateDacl(handle, user.Sid(), true);
 #else
     const int descriptor = OpenReadDescriptor(NativePath(inspectedRevision.targetPath), allowSymlinks);
     if (descriptor < 0) {
@@ -972,7 +1068,12 @@ static bool ReadFileBytes(const wxString& path, std::string& bytes, FileRevision
     source.Attach(descriptor);
     struct stat info{};
     const bool inspected = fstat(descriptor, &info) == 0 && ReadRevision(info, opened);
+    const bool privateFile = !requirePrivate || (inspected && HasPrivatePermissions(descriptor, info));
 #endif
+    if (!privateFile) {
+        error = "The recovery file must be a private regular file.";
+        return false;
+    }
     if (!inspected || opened != inspectedRevision) {
         error = "The file changed while opening it.";
         return false;
@@ -1022,11 +1123,11 @@ bool DecodeStoredText(std::string_view bytes, std::string& utf8)
 }
 
 bool ReadTextFile(const wxString& path, TextFile& file, wxString& error, std::optional<TextEncoding> encoding,
-                  std::uint64_t maxBytes, bool allowSymlinks)
+                  std::uint64_t maxBytes, bool allowSymlinks, bool requirePrivate)
 {
     TextFile result;
     std::string bytes;
-    if (!ReadFileBytes(path, bytes, result.revision, error, maxBytes, allowSymlinks))
+    if (!ReadFileBytes(path, bytes, result.revision, error, maxBytes, allowSymlinks, {}, requirePrivate))
         return false;
     if (!DecodeText(bytes, encoding, result)) {
         error = encoding ? "The file cannot be read in the selected encoding."

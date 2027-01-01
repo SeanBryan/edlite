@@ -17,6 +17,9 @@
 #include <utility>
 
 namespace edlite {
+
+bool InsideFolder(const wxString& path, const wxString& folder);
+
 namespace {
 
 constexpr int completionBufferLimit = 2 * 1024 * 1024;
@@ -83,15 +86,6 @@ std::optional<int> BytePosition(Editor& editor, CompletionPosition position)
         column += width == 4 ? 2 : 1;
     }
     return offset <= length && column == position.column ? std::optional<int>(start + offset) : std::nullopt;
-}
-
-bool SameLspPath(const wxString& first, const wxString& second)
-{
-#ifdef __WXMSW__
-    return first.CmpNoCase(second) == 0;
-#else
-    return first == second;
-#endif
 }
 
 struct ByteEdit {
@@ -549,7 +543,7 @@ void Completion::UpdateSymbols(bool refresh)
     if (!workspaceTrusted_ || !editor_ || !IsIndexed(editor_->language))
         return;
     const auto root = editor_->path.empty() ? folder_ : RootForEditor(*editor_);
-    if (!root.empty() && (refresh || !SameLspPath(root, symbolRoot_)) && symbols_.Schedule(root, &settings_))
+    if (!root.empty() && (refresh || root != symbolRoot_) && symbols_.Schedule(root, &settings_))
         symbolRoot_ = root;
 }
 
@@ -561,14 +555,7 @@ const ServerSettings* Completion::ServerConfig(Language language) const noexcept
 
 wxString Completion::RootForEditor(const Editor& editor) const
 {
-    wxFileName file(editor.path);
-    wxFileName relative(file);
-    if (!folder_.empty() && relative.MakeRelativeTo(folder_) && relative.IsRelative()) {
-        const wxString name = relative.GetFullPath();
-        if (name != ".." && !name.StartsWith(".." + wxString(wxFileName::GetPathSeparator())))
-            return folder_;
-    }
-    return file.GetPath();
+    return InsideFolder(editor.path, folder_) ? folder_ : wxFileName(editor.path).GetPath();
 }
 
 void Completion::SelectSession()
@@ -1050,7 +1037,7 @@ void Completion::RequestDefinition(const std::vector<Editor*>& workspaceEditors,
     }
     for (auto* editor : workspaceEditors) {
         if (editor && editor != target && !editor->path.empty() && editor->language == session->language
-            && SameLspPath(RootForEditor(*editor), session->root))
+            && RootForEditor(*editor) == session->root)
             SyncDocument(*session, *editor);
     }
     SyncDocument();
